@@ -35,7 +35,18 @@ function displayName(user: NonNullable<Awaited<ReturnType<typeof getNeonUser>>>)
 export async function GET(_request: NextRequest, context: Context) {
   const article = await articleFor(context);
   if (!article) return NextResponse.json({ error: "Artigo não encontrado." }, { status: 404 });
-  const [data, user, admin] = await Promise.all([listComments(article.id), getNeonUser(), isAdminSession()]);
+  let data: Awaited<ReturnType<typeof listComments>>;
+  try {
+    data = await listComments(article.id);
+  } catch (error) {
+    // Leitura pública degrada em vez de derrubar a página: instância fria,
+    // pool estourado ou Redis/Neon fora do ar não viram 500 para o visitante.
+    console.error("[comments/get] falha ao ler comentários", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    data = { comments: [], ratings: {} };
+  }
+  const [user, admin] = await Promise.all([getNeonUser(), isAdminSession()]);
   const values = Object.values(data.ratings).map(Number).filter((value) => Number.isInteger(value) && value >= 1 && value <= 5);
   const comments = data.comments.map((comment) => ({
     id: comment.id, authorName: comment.authorName, body: comment.body,

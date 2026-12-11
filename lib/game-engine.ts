@@ -15,7 +15,6 @@ export interface GameInput {
   x: number;
   y: number;
   kickSeq: number;
-  dashSeq: number;
   aimX: number;
   aimY: number;
   power: number;
@@ -33,19 +32,13 @@ export interface GameActor {
   vx: number;
   vy: number;
   cooldown: number;
-  knockX: number;
-  knockY: number;
   facingX: number;
   facingY: number;
   aimX: number;
   aimY: number;
   charge: number;
-  curve: boolean;
-  dashCooldown: number;
-  dashRemaining: number;
-  dashX: number;
-  dashY: number;
-  lastDashSeq: number;
+  /** Energia elástica acumulada no contato deste passo (pico de velocidade). */
+  elasticBoost: number;
   /** Tempo parado perto da bola lenta: dispara a manobra anti-trava. */
   stall: number;
   /** Clarão pós-chute (s): clareia o personagem e a bola. */
@@ -66,8 +59,6 @@ export interface GameActor {
   role: number;
   /** Faixa lateral fixa por bot para evitar todos na mesma linha. */
   lane: number;
-  /** A IA quer dar um dash neste plano. */
-  dashWish: boolean;
 }
 
 export interface GameObject {
@@ -78,6 +69,11 @@ export interface GameObject {
   spin?: number;
   rotation?: number;
   flash?: number;
+  /** Compressão da mola de contato (0..1) e direção, para o desenho. */
+  deformation?: number;
+  deformationAngle?: number;
+  elasticEnergy?: number;
+  elasticBoost?: number;
 }
 
 export interface GameSnapshot {
@@ -118,12 +114,39 @@ export const TARGET_SCORE = 5;
 
 export const GOAL_DEPTH = 70;
 export const GOAL_HALF = 85;
-const FIELD_RESTITUTION = 0.72;
-const NET_RESTITUTION = 0.16;
-const MAX_BALL_SPEED = 700;
-const MAX_PLAYER_SPEED = 95;
 const SUBSTEPS = 4;
 const GOAL_DWELL = 0.8;
+
+/**
+ * Física da arena, no modelo do arquivo de referência ("FutBR — Futebol 2D
+ * com física de massa"): contato viscoelástico por mola (F = kx - c·vn) que
+ * empurra a bola e o jogador com a mesma força, massas distintas, arrasto
+ * exponencial, atrito de rolamento e efeito Magnus. É o preset "Controle".
+ */
+const PHYSICS = {
+  playerMaxSpeed: 125,
+  playerAccel: 1050,
+  playerChargeAccel: 650,
+  playerDrag: 4.8,
+  playerMass: 6.8,
+  kickMinSpeed: 180,
+  kickMaxSpeed: 720,
+  ballMaxSpeed: 1200,
+  ballMass: 1.15,
+  ballDrag: 1.05,
+  rollingFriction: 20,
+  ballStiffness: 5200,
+  ballMaxDeformation: 0.28,
+  contactRestitution: 0.46,
+  contactFriction: 0.18,
+  wallRestitution: 0.68,
+  postRestitution: 0.74,
+};
+const POST_RADIUS = 8;
+const FIELD_RESTITUTION = PHYSICS.wallRestitution;
+const NET_RESTITUTION = 0.16;
+const MAX_BALL_SPEED = PHYSICS.ballMaxSpeed;
+const MAX_PLAYER_SPEED = PHYSICS.playerMaxSpeed;
 
 const SKILL_BY_DIFFICULTY: Record<BotDifficulty, number> = { easy: 0.36, normal: 0.68, hard: 0.92 };
 
@@ -218,10 +241,10 @@ function collideCircleSegment(circle: GameObject, radius: number, segment: Segme
   }
 }
 
-function collidePost(circle: GameObject, radius: number, x: number, y: number) {
+function collidePost(circle: GameObject, radius: number, x: number, y: number, restitution: number) {
   const dx = circle.x - x;
   const dy = circle.y - y;
-  const min = radius + 7;
+  const min = radius + POST_RADIUS;
   const distSq = dx * dx + dy * dy;
   if (distSq >= min * min || distSq === 0) return;
   const distance = Math.sqrt(distSq);
@@ -231,8 +254,12 @@ function collidePost(circle: GameObject, radius: number, x: number, y: number) {
   circle.y = y + ny * min;
   const velocity = circle.vx * nx + circle.vy * ny;
   if (velocity < 0) {
-    circle.vx -= 1.85 * velocity * nx;
-    circle.vy -= 1.85 * velocity * ny;
+    circle.vx -= (1 + restitution) * velocity * nx;
+    circle.vy -= (1 + restitution) * velocity * ny;
+    circle.vx *= 0.985;
+    circle.vy *= 0.985;
+    // A trave também troca torque com a bola.
+    if (circle.spin) circle.spin = clamp(circle.spin + (nx * circle.vy - ny * circle.vx) * 0.018, -18, 18);
   }
 }
 
@@ -245,7 +272,7 @@ function ballInsideNet(ball: GameObject, hw: number) {
 // de voltar para o campo.
 function applyNetDrag(ball: GameObject, hw: number, sub: number) {
   if (!ballInsideNet(ball, hw)) return;
-  const drag = 5.5;
+  const drag = 3.2;
   const keep = Math.max(0, 1 - drag * sub);
   ball.vx *= keep;
   ball.vy *= keep;
@@ -301,7 +328,7 @@ function hashId(id: string) {
 }
 
 export const emptyInput: GameInput = {
-  x: 0, y: 0, kickSeq: 0, dashSeq: 0,
+  x: 0, y: 0, kickSeq: 0,
   aimX: 0, aimY: 0, power: 0, spin: false, charging: false,
 };
 
@@ -340,10 +367,9 @@ function actor(
   const facingX = team === "blue" ? 1 : -1;
   return {
     id, name, team, bot, ...position, vx: 0, vy: 0, cooldown: 0,
-    knockX: 0, knockY: 0,
     facingX, facingY: 0, aimX: position.x + facingX * 180,
-    aimY: position.y, charge: 0, curve: false,
-    dashCooldown: 0, dashRemaining: 0, dashX: 0, dashY: 0, lastDashSeq: 0,
+    aimY: position.y, charge: 0,
+    elasticBoost: 0,
     stall: 0, flash: 0,
     think: 0,
     intentX: position.x,
@@ -355,7 +381,6 @@ function actor(
         skill,
     role: 0,
     lane: ((hash % 5) - 2) * 12,
-    dashWish: false,
   };
 }
 
@@ -444,21 +469,17 @@ export function resetPositions(state: GameSnapshot) {
     player.vx = 0;
     player.vy = 0;
     player.cooldown = 0;
-    player.knockX = 0;
-    player.knockY = 0;
     player.charge = 0;
-    player.dashCooldown = 0;
-    player.dashRemaining = 0;
+    player.elasticBoost = 0;
     player.stall = 0;
     player.flash = 0;
     player.intentX = position.x;
     player.intentY = position.y;
     player.strikeIntent = 0;
     player.strikePower = 0;
-    player.dashWish = false;
     player.think = 0;
   });
-  state.ball = { x: 0, y: 0, vx: 0, vy: 0, rotation: 0 };
+  state.ball = { x: 0, y: 0, vx: 0, vy: 0, rotation: 0, spin: 0, deformation: 0, deformationAngle: 0 };
 }
 
 function scoreGoal(state: GameSnapshot, team: GameTeam) {
@@ -477,91 +498,75 @@ function keepPlayerInBounds(player: GameActor, hw: number, hh: number) {
 }
 
 /**
- * Movimento comum a humanos e bots.
+ * Movimento comum a humanos e bots, no modelo do arquivo de referência:
+ * aceleração de entrada + arrasto exponencial. A locomoção tem teto próprio,
+ * mas impactos (mola de contato) podem excedê-lo temporariamente.
  *
  * O bot não recebe atalhos de velocidade: mesma aceleração e mesmo teto.
  * A diferença fica na decisão (reação, posicionamento e mira).
  */
 function steer(player: GameActor, input: GameInput, dt: number, hw: number, hh: number, ball: GameObject) {
-  const ix = input.x;
-  const iy = input.y;
-  const hasInput = ix !== 0 || iy !== 0;
-  const length = hasInput ? Math.sqrt(ix * ix + iy * iy) : 1;
-  player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+  let ix = input.x;
+  let iy = input.y;
+  const length = Math.hypot(ix, iy);
+  if (length > 1) {
+    ix /= length;
+    iy /= length;
+  }
+  const hasInput = length > 0.08;
 
   if (hasInput) {
-    player.facingX = ix / length;
-    player.facingY = iy / length;
+    player.facingX = ix / (length || 1);
+    player.facingY = iy / (length || 1);
   }
 
   if (input.charging) {
     player.aimX = input.aimX;
     player.aimY = input.aimY;
     player.charge = clamp(input.power, 0, 1);
-    player.curve = input.spin;
   } else {
     player.charge = 0;
-    player.curve = false;
   }
 
-  // Dash usa a direção do movimento; parado, segue a direção do corpo.
-  if (input.dashSeq > player.lastDashSeq) {
-    player.lastDashSeq = input.dashSeq;
-    let dx = ix;
-    let dy = iy;
-    let runLength = hasInput ? length : 0;
-    if (!hasInput) {
-      dx = player.facingX;
-      dy = player.facingY;
-      runLength = Math.sqrt(player.facingX * player.facingX + player.facingY * player.facingY);
-    }
-    if (player.dashCooldown === 0 && runLength > 0.1) {
-      player.dashCooldown = 1.2;
-      player.dashRemaining = 0.13;
-      player.dashX = dx / runLength;
-      player.dashY = dy / runLength;
-    }
-  }
-
-  const dashing = player.dashRemaining > 0;
+  // Carregando o chute, o jogador desacelera um pouco e perde ritmo.
+  const charging = input.charging;
+  const accel = charging ? PHYSICS.playerChargeAccel : PHYSICS.playerAccel;
   // Conduzindo a bola (perto do corpo), o jogador perde ritmo: teto menor.
   const dribbling = Math.hypot(ball.x - player.x, ball.y - player.y) < PLAYER_RADIUS + BALL_RADIUS + 14;
-  const max = dashing ? 300 : dribbling ? MAX_PLAYER_SPEED * 0.78 : MAX_PLAYER_SPEED;
+  const max = PHYSICS.playerMaxSpeed * (charging ? 0.9 : 1) * (dribbling ? 0.82 : 1);
 
-  if (dashing) {
-    player.vx = player.dashX * max;
-    player.vy = player.dashY * max;
-    player.dashRemaining = Math.max(0, player.dashRemaining - dt);
-  } else {
-    const reversing = ix * player.vx + iy * player.vy < -1;
-    const acceleration = reversing ? 1200 : 900;
-    player.vx += (ix / length) * acceleration * dt;
-    player.vy += (iy / length) * acceleration * dt;
-    if (!hasInput) {
-      const drag = Math.max(0, 1 - 12 * dt);
-      player.vx *= drag;
-      player.vy *= drag;
-    }
-  }
-  const speedSq = player.vx * player.vx + player.vy * player.vy;
-  if (speedSq > max * max) {
-    const scale = max / Math.sqrt(speedSq);
+  // A locomoção respeita o teto; o excesso vem só de impactos (mola de
+  // contato) e decai pelo arrasto até voltar ao teto.
+  player.vx += ix * accel * dt;
+  player.vy += iy * accel * dt;
+  const drag = Math.exp(-PHYSICS.playerDrag * dt);
+  player.vx *= drag;
+  player.vy *= drag;
+  const speedNow = Math.hypot(player.vx, player.vy);
+  // Acima do teto, o arrasto de recuperação é mais forte (voltar a 125 em
+  // ~0,4s), sem cortar o empurrão do impacto de forma abrupta.
+  if (speedNow > max) {
+    const recover = Math.exp(-9 * dt);
+    const target = Math.max(max, speedNow * recover);
+    const scale = target / speedNow;
     player.vx *= scale;
     player.vy *= scale;
   }
+  limitVelocity(player, max + 135);
   player.x += player.vx * dt;
   player.y += player.vy * dt;
-  // Knockback da bola: desloca o jogador e decai sem furar o teto de velocidade.
-  player.x += player.knockX * dt;
-  player.y += player.knockY * dt;
-  const knockDecay = Math.exp(-5 * dt);
-  player.knockX *= knockDecay;
-  player.knockY *= knockDecay;
   keepPlayerInBounds(player, hw, hh);
   player.cooldown = Math.max(0, player.cooldown - dt);
 }
 
-
+function limitVelocity(entity: GameObject, maxSpeed: number) {
+  const speed = Math.hypot(entity.vx, entity.vy);
+  if (speed > maxSpeed) {
+    const scale = maxSpeed / speed;
+    entity.vx *= scale;
+    entity.vy *= scale;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Inteligência dos bots
@@ -817,35 +822,50 @@ export function resolveKickDirection(
 }
 
 function kickReach() {
-  // Contato físico (com 2px de tolerância para o passo de simulação):
-  // sem encostar na bola, não há chute.
-  return PLAYER_RADIUS + BALL_RADIUS + 2;
+  // Alcance do toque: um pouco além do corpo, como no arquivo de referência.
+  return 30 + BALL_RADIUS;
 }
 
 function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   if (player.cooldown > 0 || state.freeze > 0) return;
   const ball = state.ball;
-  const dx = ball.x - player.x;
-  const dy = ball.y - player.y;
+  let dx = ball.x - player.x;
+  let dy = ball.y - player.y;
+  let dist = Math.hypot(dx, dy);
   const reach = kickReach();
-  if (dx * dx + dy * dy > reach * reach) return;
+  if (dist > reach + 2) return;
+  if (dist < 0.001) {
+    dx = player.facingX || 1;
+    dy = player.facingY || 0;
+    dist = 1;
+  }
+  const nx = dx / dist;
+  const ny = dy / dist;
   const direction = resolveKickDirection(player, ball, input.aimX, input.aimY);
   if (!direction) return;
-  // Ponto de contato: toque de frente (alinhado ao corpo) sai cheio;
-  // toque de lado sai mais fraco — a zona de contato manda na força.
-  const contactLen = Math.hypot(dx, dy) || 1;
-  const align = (dx / contactLen) * player.facingX + (dy / contactLen) * player.facingY;
-  const contactQuality = 0.55 + 0.45 * Math.max(0, align);
-  const speed = 360 * (0.35 + 0.65 * clamp(input.power, 0, 1)) * contactQuality;
-  ball.vx = direction.x * speed + player.vx * 0.35;
-  ball.vy = direction.y * speed + player.vy * 0.35;
-  ball.spin = 0;
-  player.cooldown = 0.45;
+  // A mira é limitada ao cone de contato; o chute sai pela zona de contato.
+  const shotSpeed = PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * clamp(input.power, 0, 1);
+  const tangentSpeed = (ball.vx - player.vx) * -ny + (ball.vy - player.vy) * nx;
+  const kickerVx = player.vx;
+  const kickerVy = player.vy;
+  const oldBallVx = ball.vx;
+  const oldBallVy = ball.vy;
+  const desiredX = nx * shotSpeed + kickerVx * 0.2 - ny * tangentSpeed * 0.08;
+  const desiredY = ny * shotSpeed + kickerVy * 0.2 + nx * tangentSpeed * 0.08;
+  ball.vx = desiredX;
+  ball.vy = desiredY;
+  limitVelocity(ball, PHYSICS.ballMaxSpeed);
+  // Recuo derivado da variação de momentum realmente aplicada (3ª lei).
+  const recoil = 0.32 * PHYSICS.ballMass / PHYSICS.playerMass;
+  player.vx -= (ball.vx - oldBallVx) * recoil;
+  player.vy -= (ball.vy - oldBallVy) * recoil;
+  const side = (kickerVx * -ny + kickerVy * nx) / 180;
+  ball.spin = clamp(side * 9 + tangentSpeed * 0.008, -14, 14);
+  player.cooldown = 0.12;
   // Chute na força máxima acende um clarão forte (dispara arco/partículas).
   player.flash = input.power >= 0.99 ? 0.5 : 0.18;
   ball.flash = 0.18;
 }
-
 
 
 function timeToOwnGoal(view: BotView, team: GameTeam) {
@@ -933,7 +953,6 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
   const role = playerRole(view, player);
   player.role = role;
   player.strikeIntent = 0;
-  player.dashWish = false;
 
   let targetX = player.x;
   let targetY = player.y;
@@ -946,15 +965,17 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
     const predicted = shotComing ? view.forecast.at(clamp(goalTime, 0.08, 0.65)) : null;
     targetX = lineX;
     targetY = clamp((predicted ? predicted.y : ball.y * 0.42) + player.lane * 0.28, -goalHalf + 16, goalHalf - 16);
-    if (ballSpeed > 320 && Math.abs(ball.y) < goalHalf + 40) {
-      player.dashWish = Math.abs(targetY - player.y) > 120 && player.skill > 0.5;
-    }
   } else if (role === 0) {
-    // Perseguidor: corta a linha de passe e ataca por trás da bola.
+    // Perseguidor: corta a linha de passe e ataca por trás da bola — "atrás"
+    // é o vetor bola → gol adversário, então o bot chega do lado de onde se
+    // consegue chutar (o chute sai pela zona de contato jogador → bola).
     const intercept = interceptPoint(view, player);
     const behind = 28 + clamp(ballSpeed * 0.02, 0, 18);
-    targetX = ball.x - dir * behind;
-    targetY = ball.y + player.lane * 0.4;
+    const toGoalX = theirGoalX - ball.x;
+    const toGoalY = -ball.y * 0.6;
+    const toGoalLen = Math.hypot(toGoalX, toGoalY) || 1;
+    targetX = ball.x - (toGoalX / toGoalLen) * behind;
+    targetY = ball.y - (toGoalY / toGoalLen) * behind + player.lane * 0.2;
     if (incoming && ballSpeed > 130) {
       targetX = intercept.x - dir * 12;
       targetY = intercept.y;
@@ -968,8 +989,6 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
       targetX = ball.x + Math.cos(angle) * 32;
       targetY = ball.y + Math.sin(angle) * 32;
     }
-    const need = Math.hypot(targetX - player.x, targetY - player.y);
-    player.dashWish = need > 150 && player.skill > 0.42 && ballSpeed < 420;
   } else if (role === 1) {
     // Apoio: oferece linha de passe à frente, longe do perseguidor.
     const side = player.lane >= 0 ? 1 : -1;
@@ -977,8 +996,6 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
     const spot = separateFromTeammates(player, view, clamp(ball.x + dir * push, -hw + 36, hw - 36), clamp(ball.y + side * 74 + player.lane * 1.4, -hh + 36, hh - 36));
     targetX = spot.x;
     targetY = spot.y;
-    const need = Math.hypot(targetX - player.x, targetY - player.y);
-    player.dashWish = need > 220 && player.skill > 0.72;
   } else {
     // Cobertura: marca o adversário mais perigoso do lado do próprio gol.
     let mark: GameActor | null = null;
@@ -1063,13 +1080,9 @@ function updateBotPlan(player: GameActor, view: BotView) {
   player.think = reactionTime(player);
 }
 
-/** Traduz o plano em input: mira, potência, dash e direção de navegação. */
+/** Traduz o plano em input: mira, potência e direção de navegação. */
 function botInput(player: GameActor, view: BotView): GameInput {
   const move = driveTo(player, player.intentX, player.intentY, player.role === 0 ? 58 : 66, 5);
-  if (player.dashWish && player.dashCooldown === 0) {
-    move.dashSeq = player.lastDashSeq + 1;
-    player.dashWish = false;
-  }
   if (player.strikeIntent > 0) {
     move.charging = true;
     move.power = player.strikePower;
@@ -1080,54 +1093,6 @@ function botInput(player: GameActor, view: BotView): GameInput {
     move.aimY = view.state.ball.y;
   }
   return move;
-}
-
-function collideCircles(
-  a: GameObject,
-  b: GameObject,
-  radiusA: number,
-  radiusB: number,
-  massA: number,
-  massB: number,
-  restitution: number,
-  ballBoostAmount = 0,
-  shove = 0,
-) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const minimum = radiusA + radiusB;
-  const distSq = dx * dx + dy * dy;
-  if (distSq >= minimum * minimum) return;
-  const distance = Math.sqrt(distSq);
-  const nx = distance > 0.001 ? dx / distance : 1;
-  const ny = distance > 0.001 ? dy / distance : 0;
-  const overlap = minimum - distance;
-  const total = massA + massB;
-  const shareA = massB / total;
-  const shareB = massA / total;
-  a.x -= nx * overlap * shareA;
-  a.y -= ny * overlap * shareA;
-  b.x += nx * overlap * shareB;
-  b.y += ny * overlap * shareB;
-  const relative = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-  if (relative >= 0) return;
-  const impulse = -(1 + restitution) * relative / (1 / massA + 1 / massB);
-  a.vx -= impulse / massA * nx;
-  a.vy -= impulse / massA * ny;
-  b.vx += impulse / massB * nx;
-  b.vy += impulse / massB * ny;
-  if (ballBoostAmount) {
-    b.vx += a.vx * ballBoostAmount;
-    b.vy += a.vy * ballBoostAmount;
-  }
-  // Empurrão de corpo: bola rápida empurra o jogador para trás na normal.
-  if (shove) {
-    const approach = -relative;
-    if (approach > 0) {
-      a.vx -= nx * approach * shove;
-      a.vy -= ny * approach * shove;
-    }
-  }
 }
 
 export interface StepOptions {
@@ -1229,6 +1194,110 @@ export function stepGame(
 }
 
 
+/** Contato viscoelástico bola × jogador: F = kx - c·vn (mola de contato). */
+function resolvePlayerBallCollision(player: GameActor, ball: GameObject, dt: number) {
+  let dx = ball.x - player.x;
+  let dy = ball.y - player.y;
+  let dist = Math.hypot(dx, dy);
+  const minDist = PLAYER_RADIUS + BALL_RADIUS;
+  if (dist >= minDist) return;
+  if (dist < 0.0001) {
+    dx = player.facingX || 1;
+    dy = player.facingY || 0;
+    dist = Math.hypot(dx, dy);
+  }
+  const nx = dx / dist;
+  const ny = dy / dist;
+  const invP = 1 / PHYSICS.playerMass;
+  const invB = 1 / PHYSICS.ballMass;
+  const invSum = invP + invB;
+  const overlap = minDist - dist;
+  // A deformação é uma sobreposição permitida e limitada; só o excesso
+  // além dela precisa de correção geométrica.
+  const maxCompression = 2 * BALL_RADIUS * PHYSICS.ballMaxDeformation;
+  const compression = Math.min(overlap, maxCompression);
+  const excess = Math.max(0, overlap - maxCompression);
+  if (excess > 0.001) {
+    const correction = (excess - 0.001) * 0.9 / invSum;
+    player.x -= nx * correction * invP;
+    player.y -= ny * correction * invP;
+    ball.x += nx * correction * invB;
+    ball.y += ny * correction * invB;
+  }
+  if (dt <= 0) return;
+
+  const vn = (ball.vx - player.vx) * nx + (ball.vy - player.vy) * ny;
+  const impact = Math.max(0, -vn);
+  const effectiveMass = 1 / invSum;
+  const stiffness = PHYSICS.ballStiffness;
+  // Amortecimento derivado do coeficiente de restituição de uma mola-massa.
+  const restitution = clamp(impact < 18 ? Math.min(0.16, PHYSICS.contactRestitution) : PHYSICS.contactRestitution, 0.06, 0.9);
+  const logE = Math.log(restitution);
+  const damping = (-2 * logE * Math.sqrt(stiffness * effectiveMass)) / Math.sqrt(Math.PI * Math.PI + logE * logE);
+  const normalForce = Math.max(0, stiffness * compression - damping * vn);
+  const impulse = normalForce * dt;
+  const jx = impulse * nx;
+  const jy = impulse * ny;
+  // Forças iguais e opostas: a bola empurra o jogador tanto quanto o
+  // jogador empurra a bola (a diferença está nas massas).
+  player.vx -= jx * invP;
+  player.vy -= jy * invP;
+  ball.vx += jx * invB;
+  ball.vy += jy * invB;
+
+  // Atrito tangencial também produz torque e reação no jogador.
+  const tx = -ny;
+  const ty = nx;
+  const tangentSpeed = (ball.vx - player.vx) * tx + (ball.vy - player.vy) * ty;
+  let jt = -tangentSpeed / invSum;
+  jt = clamp(jt, -impulse * PHYSICS.contactFriction, impulse * PHYSICS.contactFriction);
+  player.vx -= jt * tx * invP;
+  player.vy -= jt * ty * invP;
+  ball.vx += jt * tx * invB;
+  ball.vy += jt * ty * invB;
+  ball.spin = clamp((ball.spin ?? 0) - ((2 * jt) / (PHYSICS.ballMass * BALL_RADIUS)) * 0.18, -18, 18);
+
+  const energy = 0.5 * stiffness * compression * compression;
+  ball.elasticEnergy = (ball.elasticEnergy ?? 0) + energy;
+  const deformationRatio = compression / (2 * BALL_RADIUS);
+  if (deformationRatio >= (ball.deformation ?? 0)) {
+    ball.deformation = deformationRatio;
+    ball.deformationAngle = Math.atan2(ny, nx);
+  }
+}
+
+/** Corpo a corpo entre jogadores: discos rígidos com massa igual. */
+function resolvePlayersCollision(a: GameActor, b: GameActor) {
+  let dx = b.x - a.x;
+  let dy = b.y - a.y;
+  let dist = Math.hypot(dx, dy);
+  const minDist = PLAYER_RADIUS * 2;
+  if (dist >= minDist) return;
+  if (dist < 0.0001) {
+    dx = 1;
+    dy = 0;
+    dist = 1;
+  }
+  const nx = dx / dist;
+  const ny = dy / dist;
+  const invA = 1 / PHYSICS.playerMass;
+  const invB = 1 / PHYSICS.playerMass;
+  const invSum = invA + invB;
+  const correction = (Math.max(0, minDist - dist - 0.015) * 0.9) / invSum;
+  a.x -= nx * correction * invA;
+  a.y -= ny * correction * invA;
+  b.x += nx * correction * invB;
+  b.y += ny * correction * invB;
+  const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+  if (vn < 0) {
+    const j = (-(1 + 0.22) * vn) / invSum;
+    a.vx -= (j * nx) * invA;
+    a.vy -= (j * ny) * invA;
+    b.vx += (j * nx) * invB;
+    b.vy += (j * ny) * invB;
+  }
+}
+
 function simulateStep(
   state: GameSnapshot,
   inputs: Record<string, GameInput>,
@@ -1244,13 +1313,9 @@ function simulateStep(
   const fieldRest = FIELD_RESTITUTION;
   const netRest = NET_RESTITUTION;
   const goalHalf = GOAL_HALF;
-  const friction = 0.6;
-  const stopSq = 64;
-  const max = MAX_BALL_SPEED;
-  const playerRadius = PLAYER_RADIUS;
-  const playerMass = 3;
   const reach = kickReach();
   const goalThreshold = mouth + BALL_RADIUS;
+  const ball = state.ball;
 
   for (let step = 0; step < SUBSTEPS; step++) {
     const sub = delta / SUBSTEPS;
@@ -1258,10 +1323,10 @@ function simulateStep(
     for (let i = 0; i < state.players.length; i++) {
       const player = state.players[i];
       const input = inputs[player.id] ?? emptyInput;
-      steer(player, input, sub, hw, hh, state.ball);
+      steer(player, input, sub, hw, hh, ball);
       if (player.bot) {
-        const nearSq = (state.ball.x - player.x) * (state.ball.x - player.x) + (state.ball.y - player.y) * (state.ball.y - player.y);
-        if (player.strikeIntent > 0 && nearSq < reach * reach) {
+        const nearSq = (ball.x - player.x) * (ball.x - player.x) + (ball.y - player.y) * (ball.y - player.y);
+        if (player.strikeIntent > 0 && nearSq < (reach + BALL_RADIUS) * (reach + BALL_RADIUS)) {
           kick(state, player, input);
           player.strikeIntent = 0;
         }
@@ -1271,96 +1336,67 @@ function simulateStep(
       }
     }
 
-    const ball = state.ball;
-    const dragKeep = Math.max(0, 1 - friction * sub);
-    ball.vx *= dragKeep;
-    ball.vy *= dragKeep;
+    ball.elasticEnergy = 0;
+    ball.deformation = 0;
+
+    // Efeito Magnus pequeno: o efeito vem do contato tangencial e do chute.
+    const oldVx = ball.vx;
+    const oldVy = ball.vy;
     if (ball.spin) {
-      const speedSq = ball.vx * ball.vx + ball.vy * ball.vy;
-      if (speedSq > 400) {
-        const speed = Math.sqrt(speedSq);
-        const curve = (ball.spin * 42 * sub) / speed;
-        ball.vx += -ball.vy * curve;
-        ball.vy += ball.vx * curve;
+      ball.vx += -oldVy * ball.spin * 0.0011 * sub;
+      ball.vy += oldVx * ball.spin * 0.0011 * sub;
+    }
+    // Arrasto do gramado + atrito de rolamento.
+    const ballDrag = Math.exp(-PHYSICS.ballDrag * sub);
+    ball.vx *= ballDrag;
+    ball.vy *= ballDrag;
+    const speedBeforeRoll = Math.hypot(ball.vx, ball.vy);
+    if (speedBeforeRoll > 0.001) {
+      const nextSpeed = Math.max(0, speedBeforeRoll - PHYSICS.rollingFriction * sub);
+      const ratio = nextSpeed / speedBeforeRoll;
+      ball.vx *= ratio;
+      ball.vy *= ratio;
+      if (nextSpeed < 1.2) {
+        ball.vx = 0;
+        ball.vy = 0;
       }
-      ball.spin *= Math.max(0, 1 - 1.1 * sub);
-      if (Math.abs(ball.spin) < 0.05) ball.spin = 0;
+    }
+    if (ball.spin) {
+      ball.spin *= Math.exp(-1.7 * sub);
+      if (Math.abs(ball.spin) < 0.01) ball.spin = 0;
     }
     applyNetDrag(ball, hw, sub);
-    if (ball.vx * ball.vx + ball.vy * ball.vy < stopSq) {
-      ball.vx = 0;
-      ball.vy = 0;
-    }
+    limitVelocity(ball, MAX_BALL_SPEED + (ball.elasticBoost ?? 0));
     ball.x += ball.vx * sub;
     ball.y += ball.vy * sub;
-    ball.rotation = (ball.rotation ?? 0) + ((ball.vx * 0.25 + ball.vy * 0.2) / BALL_RADIUS + (ball.spin ?? 0) * 1.5) * sub;
+    ball.rotation = (ball.rotation ?? 0) + (ball.vx / BALL_RADIUS + (ball.spin ?? 0)) * sub;
 
-    // Contorno com rebote vivo, rede com rebote morto (tecido).
-    for (let i = 0; i < bounds.length; i++) collideCircleSegment(ball, BALL_RADIUS, bounds[i], fieldRest);
-    for (let i = 0; i < nets.length; i++) collideCircleSegment(ball, BALL_RADIUS, nets[i], netRest);
-    keepBallInBounds(ball, hw, hh);
-
-    for (const x of [-mouth, mouth]) {
-      collidePost(ball, BALL_RADIUS, x, -goalHalf);
-      collidePost(ball, BALL_RADIUS, x, goalHalf);
-    }
-
-    // Corpo a corpo entre jogadores.
-    for (let first = 0; first < state.players.length; first++) {
-      for (let second = first + 1; second < state.players.length; second++) {
-        collideCircles(state.players[first], state.players[second], playerRadius, playerRadius, playerMass, playerMass, 0.4);
+    // A força elástica é aplicada uma vez por passo; a segunda iteração só
+    // corrige excessos geométricos.
+    for (let iteration = 0; iteration < 2; iteration++) {
+      for (let i = 0; i < state.players.length; i++) {
+        resolvePlayerBallCollision(state.players[i], ball, iteration === 0 ? sub : 0);
       }
-    }
-
-    for (let i = 0; i < state.players.length; i++) {
-      const player = state.players[i];
-      // Toque proporcional à chegada: encostar devagar quase não desloca a
-      // bola; chegar rápido transfere de verdade.
-      const cdx = ball.x - player.x;
-      const cdy = ball.y - player.y;
-      const cdist = Math.sqrt(cdx * cdx + cdy * cdy);
-      const cnx = cdist > 0.001 ? cdx / cdist : 1;
-      const cny = cdist > 0.001 ? cdy / cdist : 0;
-      const approach = -((ball.vx - player.vx) * cnx + (ball.vy - player.vy) * cny);
-      const touch = clamp((approach - 60) / 400, 0, 1);
-      collideCircles(player, ball, playerRadius, BALL_RADIUS, playerMass, 1,
-        0.35 + 0.27 * touch, 0.22 * touch, 0.3 * touch);
-      if (cdist < playerRadius + BALL_RADIUS) {
-        // Fricção tangencial: a bola acompanha o jogador em vez de deslizar
-        // de lado no contato (o jogador também é arrastado de volta).
-        const tx = -cny;
-        const ty = cnx;
-        const relT = (ball.vx - player.vx) * tx + (ball.vy - player.vy) * ty;
-        const grip = 0.5;
-        ball.vx -= tx * relT * grip;
-        ball.vy -= ty * relT * grip;
-        player.vx += tx * relT * grip * 0.3;
-        player.vy += ty * relT * grip * 0.3;
-        // Knockback: a bola empurra o jogador contra a chegada, com teto
-        // para não acumular sem limite em contatos repetidos.
-        if (approach > 0) {
-          player.knockX -= cnx * approach * 0.22;
-          player.knockY -= cny * approach * 0.22;
-          const knockSpeed = Math.hypot(player.knockX, player.knockY);
-          if (knockSpeed > 380) {
-            player.knockX *= 380 / knockSpeed;
-            player.knockY *= 380 / knockSpeed;
-          }
+      for (let first = 0; first < state.players.length; first++) {
+        for (let second = first + 1; second < state.players.length; second++) {
+          resolvePlayersCollision(state.players[first], state.players[second]);
         }
       }
-      keepPlayerInBounds(player, hw, hh);
+      for (const x of [-mouth, mouth]) {
+        collidePost(ball, BALL_RADIUS, x, -goalHalf, PHYSICS.postRestitution);
+        collidePost(ball, BALL_RADIUS, x, goalHalf, PHYSICS.postRestitution);
+      }
+      for (let i = 0; i < bounds.length; i++) collideCircleSegment(ball, BALL_RADIUS, bounds[i], fieldRest);
+      for (let i = 0; i < nets.length; i++) collideCircleSegment(ball, BALL_RADIUS, nets[i], netRest);
+      keepBallInBounds(ball, hw, hh);
+      for (let i = 0; i < state.players.length; i++) keepPlayerInBounds(state.players[i], hw, hh);
     }
 
-    for (let i = 0; i < bounds.length; i++) collideCircleSegment(ball, BALL_RADIUS, bounds[i], fieldRest);
-    for (let i = 0; i < nets.length; i++) collideCircleSegment(ball, BALL_RADIUS, nets[i], netRest);
-    keepBallInBounds(ball, hw, hh);
-
-    const ballSpeedSq = ball.vx * ball.vx + ball.vy * ball.vy;
-    if (ballSpeedSq > max * max) {
-      const scale = max / Math.sqrt(ballSpeedSq);
-      ball.vx *= scale;
-      ball.vy *= scale;
-    }
+    // A energia armazenada permite picos, mas não cria velocidade diretamente.
+    const elasticSpeed = Math.sqrt((2 * (ball.elasticEnergy ?? 0)) / PHYSICS.ballMass);
+    const elasticAllowance = Math.min(170, elasticSpeed * 0.42);
+    ball.elasticBoost = Math.max(elasticAllowance, (ball.elasticBoost ?? 0) * Math.exp(-3.6 * sub));
+    limitVelocity(ball, MAX_BALL_SPEED + (ball.elasticBoost ?? 0));
 
     // Cruzamento integral avisa e abre a espera; o placar sai depois, no
     // topo do passo, se a bola continuar dentro. Sem parar o jogo na hora.
@@ -1436,10 +1472,8 @@ export function reconcileAuthoritativeState(
     const dy = authoritative.y - actor.y;
     const distance = Math.sqrt(dx * dx + dy * dy);
     if (distance > SNAP_DISTANCE) {
-      // Reset de posições ou teleporte: adota tudo, menos `lastDashSeq`, que só
-      // pode avançar (voltar para trás reativaria um dash já consumido).
-      const lastDashSeq = Math.max(actor.lastDashSeq, authoritative.lastDashSeq);
-      Object.assign(actor, authoritative, { lastDashSeq });
+      // Reset de posições ou teleporte: adota o estado autoritativo inteiro.
+      Object.assign(actor, authoritative);
       continue;
     }
     const isLocal = actor.id === localPlayerId;

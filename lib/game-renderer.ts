@@ -46,7 +46,6 @@ function setDisplay(node: Element, visible: boolean) {
 
 interface PlayerEls {
   g: SVGGElement;
-  dash: SVGLineElement;
   flash: SVGCircleElement;
   body: SVGCircleElement;
   fallback: SVGCircleElement;
@@ -70,10 +69,10 @@ export class GameRenderer {
   private svg: SVGSVGElement | null = null;
   private world: SVGGElement | null = null;
   private fieldG: SVGGElement | null = null;
-  private dashG: SVGGElement | null = null;
   private playersG: SVGGElement | null = null;
   private trailPath: SVGPathElement | null = null;
   private ballG: SVGGElement | null = null;
+  private ballSquash: SVGGElement | null = null;
   private ballSpin: SVGGElement | null = null;
   private ballFlash: SVGCircleElement | null = null;
   private effectsG: SVGGElement | null = null;
@@ -103,12 +102,12 @@ export class GameRenderer {
     this.trailPath = el("path", {
       fill: "none", stroke: "#ffffff", "stroke-opacity": 0.3, "stroke-width": 3, "stroke-linecap": "round", d: "",
     }, this.world);
-    this.dashG = el("g", {}, this.world);
     this.playersG = el("g", {}, this.world);
 
     this.effectsG = el("g", {}, this.world);
     this.ballG = el("g", {}, this.world);
-    this.ballSpin = el("g", { "clip-path": "url(#g-ballclip)" }, this.ballG);
+    this.ballSquash = el("g", {}, this.ballG);
+    this.ballSpin = el("g", { "clip-path": "url(#g-ballclip)" }, this.ballSquash);
     el("circle", { cx: 0, cy: 0, r: BALL_RADIUS, fill: "#fffdf9" }, this.ballSpin);
     el("circle", { cx: 0, cy: 0, r: BALL_RADIUS - 0.5, fill: "none", stroke: "rgba(0,0,0,0.35)", "stroke-width": 1 }, this.ballSpin);
     this.ballFlash = el("circle", { cx: 0, cy: 0, r: BALL_RADIUS, fill: "#ffffff", opacity: 0 }, this.ballG);
@@ -126,7 +125,6 @@ export class GameRenderer {
     this.effects = [];
     for (const els of this.players.values()) {
       els.g.remove();
-      els.dash.remove();
     }
     this.players.clear();
   }
@@ -141,7 +139,7 @@ export class GameRenderer {
   }
 
   draw(state: GameSnapshot, options: GameRenderOptions = {}) {
-    if (!this.svg || !this.world || !this.fieldG || !this.playersG || !this.dashG) return;
+    if (!this.svg || !this.world || !this.fieldG || !this.playersG) return;
     const now = options.now ?? performance.now() / 1000;
     const dt = this.lastTime ? clamp(now - this.lastTime, 0, 0.05) : 1 / 60;
     this.lastTime = now;
@@ -247,45 +245,21 @@ export class GameRenderer {
       }, lines);
     }
 
-    // Gol em vista de planta: caixa de rede atrás da linha com moldura
-    // dupla, diagonais de canto da rede e traves circulares na boca.
+    // Gol simplório: rede atrás da linha, contorno fino e duas traves.
     for (const side of [-1, 1] as const) {
       const mouthX = side * hw;
-      const backX = mouthX + side * GOAL_DEPTH;
-      const x0 = Math.min(mouthX, backX);
-      const inset = 8;
-      // Rede: fundo escuro + grade fina em toda a caixa.
-      el("rect", { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: "rgba(6, 20, 12, 0.55)" }, group);
-      el("rect", { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: "url(#g-net)", opacity: 0.85 }, group);
-      // Moldura externa na lateral e no fundo (boca aberta, sem travessão).
-      el("path", {
-        d: `M${mouthX} ${-GOAL_HALF} L${backX} ${-GOAL_HALF} L${backX} ${GOAL_HALF} L${mouthX} ${GOAL_HALF}`,
-        fill: "none", stroke: "#ffffff", "stroke-width": 2.5,
-      }, group);
-      // Moldura interna fina: dá a impressão de profundidade da rede.
-      const ix = backX - side * inset;
-      el("path", {
-        d: `M${mouthX + side * inset} ${-GOAL_HALF + inset} L${ix} ${-GOAL_HALF + inset} L${ix} ${GOAL_HALF - inset} L${mouthX + side * inset} ${GOAL_HALF - inset}`,
-        fill: "none", stroke: "rgba(255,255,255,0.45)", "stroke-width": 1.5,
-      }, group);
-      // Diagonais dos cantos (a rede afunila da boca para o fundo).
+      const x0 = Math.min(mouthX, mouthX + side * GOAL_DEPTH);
+      el('rect', { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: 'rgba(6, 20, 12, 0.45)' }, group);
+      el('rect', { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: 'url(#g-net)', opacity: 0.6 }, group);
+      el('rect', { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: 'none', stroke: '#ffffff', 'stroke-width': 2.5 }, group);
       for (const y of [-GOAL_HALF, GOAL_HALF]) {
-        const innerY = y > 0 ? GOAL_HALF - inset : -GOAL_HALF + inset;
-        el("line", {
-          x1: mouthX, y1: y, x2: ix, y2: innerY,
-          stroke: "rgba(255,255,255,0.45)", "stroke-width": 1.5,
-        }, group);
-      }
-      // Traves: discos brancos nos cantos da boca.
-      for (const y of [-GOAL_HALF, GOAL_HALF]) {
-        el("circle", { cx: mouthX, cy: y, r: 6.5, fill: "#ffffff", stroke: "rgba(0,0,0,0.3)", "stroke-width": 1.5 }, group);
+        el('circle', { cx: mouthX, cy: y, r: 5, fill: '#ffffff' }, group);
       }
     }
   }
 
   private createPlayer(player: GameActor, flagKey: string): PlayerEls {
     const g = el("g", {}, this.playersG);
-    const dash = el("line", { stroke: TEAM_SOFT[player.team], "stroke-width": PLAYER_RADIUS * 0.8, "stroke-linecap": "round", display: "none" }, this.dashG);
     const body = el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS, fill: TEAM_COLOR[player.team] }, g);
     const fallback = el("circle", { cx: 0, cy: 0, r: FLAG_R, fill: TEAM_SOFT[player.team] }, g);
     const flag = el("image", {
@@ -303,7 +277,7 @@ export class GameRenderer {
     el("rect", { x: -18, y: -2, width: 36, height: 4, fill: "rgba(255,255,255,0.25)" }, chargeG);
     const chargeFg = el("rect", { x: -18, y: -2, width: 0, height: 4, fill: "#ffffff" }, chargeG);
     return {
-      g, dash, flash, body, fallback, flag, nameEl, chargeG, chargeFg,
+      g, flash, body, fallback, flag, nameEl, chargeG, chargeFg,
       team: player.team, flagKey, name: player.name, lastFlash: 0,
     };
   }
@@ -322,7 +296,6 @@ export class GameRenderer {
         els.team = player.team;
         els.body.setAttribute("fill", TEAM_COLOR[player.team]);
         els.fallback.setAttribute("fill", TEAM_SOFT[player.team]);
-        els.dash.setAttribute("stroke", TEAM_SOFT[player.team]);
       }
       if (els.flagKey !== flagKey) {
         els.flagKey = flagKey;
@@ -346,20 +319,10 @@ export class GameRenderer {
         els.chargeFg.setAttribute("fill", player.charge >= 0.99 ? "#ff453a" : player.charge >= 0.5 ? "#ffd400" : "#ffffff");
       }
 
-      const speed = Math.hypot(player.vx, player.vy);
-      const dashing = player.dashRemaining > 0 && speed > 40;
-      setDisplay(els.dash, dashing);
-      if (dashing) {
-        els.dash.setAttribute("x1", String(player.x - player.vx * 0.045));
-        els.dash.setAttribute("y1", String(player.y - player.vy * 0.045));
-        els.dash.setAttribute("x2", String(player.x));
-        els.dash.setAttribute("y2", String(player.y));
-      }
     }
     for (const [id, els] of this.players) {
       if (seen.has(id)) continue;
       els.g.remove();
-      els.dash.remove();
       this.players.delete(id);
     }
   }
@@ -406,10 +369,16 @@ export class GameRenderer {
   }
 
   private drawBall(state: GameSnapshot) {
-    if (!this.ballG || !this.ballSpin || !this.ballFlash) return;
+    if (!this.ballG || !this.ballSquash || !this.ballSpin || !this.ballFlash) return;
     const ball = state.ball;
     this.ballG.setAttribute("transform", `translate(${ball.x.toFixed(1)} ${ball.y.toFixed(1)})`);
     this.ballSpin.setAttribute("transform", `rotate(${((ball.rotation ?? 0) * 180 / Math.PI).toFixed(1)})`);
+    // Distorção elástica da mola de contato: a bola comprime na direção do
+    // impacto e estica na tangente (mesmo modelo do motor).
+    const deform = Math.min(ball.deformation ?? 0, 0.34);
+    this.ballSquash.setAttribute("transform", deform > 0.005
+      ? `rotate(${((ball.deformationAngle ?? 0) * 180 / Math.PI).toFixed(1)}) scale(${(1 - deform).toFixed(3)} ${(1 + deform * 0.48).toFixed(3)})`
+      : "");
     const flash = ball.flash ?? 0;
     this.ballFlash.setAttribute("opacity", flash > 0 ? String(Math.min(0.7, (flash / 0.18) * 0.7)) : "0");
   }

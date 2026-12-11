@@ -15,8 +15,17 @@ export const neonAuthConfig = {
 
 export const auth = createNeonAuth(neonAuthConfig);
 
-/** Usuário da sessão do Neon Auth no servidor (nunca confie em userId do cliente). */
+/**
+ * Usuário da sessão do Neon Auth no servidor (nunca confie em userId do cliente).
+ * Fall-open para leitura: se o endpoint de auth estiver frio/indisponível,
+ * retorna null (visitante anônimo) em vez de derrubar a página com 500.
+ */
 export async function getNeonUser() {
-  const { data: session } = await auth.getSession();
-  return session?.user ?? null;
+  try {
+    const { data: session } = await auth.getSession();
+    return session?.user ?? null;
+  } catch (error) {
+    console.warn("[neon-auth] getSession falhou:", error instanceof Error ? error.message : error);
+    return null;
+  }
 }

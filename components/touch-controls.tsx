@@ -12,7 +12,6 @@ interface TouchControlsProps {
   touchRef: MutableRefObject<TouchState>;
   onKickStart: () => void;
   onKickEnd: () => void;
-  onDash: () => void;
 }
 
 /**
@@ -22,7 +21,7 @@ interface TouchControlsProps {
  * O analógico escreve direto no `touchRef`, que o loop do jogo prefere às
  * teclas quando ativo.
  */
-export function TouchControls({ touchRef, onKickStart, onKickEnd, onDash }: TouchControlsProps) {
+export function TouchControls({ touchRef, onKickStart, onKickEnd }: TouchControlsProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef<HTMLDivElement>(null);
 
@@ -72,18 +71,6 @@ export function TouchControls({ touchRef, onKickStart, onKickEnd, onDash }: Touc
         <div ref={stickRef} className="touch-stick" aria-hidden="true" />
       </div>
       <div className="touch-buttons">
-        <button
-          type="button"
-          className="touch-btn touch-dash"
-          aria-label="Dash"
-          onPointerDown={(event) => {
-            event.preventDefault();
-            onDash();
-          }}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          DASH
-        </button>
         <button
           type="button"
           className="touch-btn touch-kick"

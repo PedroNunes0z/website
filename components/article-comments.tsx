@@ -141,7 +141,7 @@ export function ArticleComments({ slug }: { slug: string }) {
     <div className="comments-heading"><div><span className="section-kicker">Comunidade / 01</span><h2 id="comments-heading">Discussão<span>.</span></h2><p>Compartilhe sua perspectiva. Comentários e imagens passam por moderação automática antes de aparecer.</p></div><div className="comments-rating"><Star size={20} aria-hidden="true" /><strong>{data.rating.count ? data.rating.average.toFixed(1).replace(".", ",") : "—"}</strong><span>{data.rating.count} {data.rating.count === 1 ? "avaliação" : "avaliações"}</span></div></div>
     {error && <p className="comments-error" role="alert">{error}</p>}
     {!data.user ? <div className="comments-auth">
-      <div className="comments-auth-intro"><MessageSquare size={20} /><h3>Entre para participar</h3><p>Crie uma conta ou acesse a sua para comentar. O e-mail não aparece publicamente.</p></div>
+      <div className="comments-auth-intro"><h3>Entre para participar</h3><p>Crie uma conta ou acesse a sua para comentar. O e-mail não aparece publicamente.</p></div>
       <Link className="comments-primary" href="/auth/sign-in">Entrar ou criar conta</Link>
     </div> : <form className="comment-composer" onSubmit={submit}>
       <div className="comment-composer-top"><div className="comment-avatar" aria-hidden="true">{data.user.name.slice(0, 1).toUpperCase()}</div><div><strong>{data.user.name}</strong><span>Comentando como leitor</span></div><button type="button" disabled={busy} onClick={() => void logout()}>Sair</button></div>

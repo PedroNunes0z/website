@@ -40,7 +40,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   const rendererRef = useRef<GameRenderer | null>(null);
   const stateRef = useRef<GameSnapshot>(createBotGame(bots));
   const roomRef = useRef(room);
-  const inputRef = useRef<GameInput>({ x: 0, y: 0, kickSeq: 0, dashSeq: 0, aimX: 0, aimY: 0, power: 0, spin: false, charging: false });
+  const inputRef = useRef<GameInput>({ x: 0, y: 0, kickSeq: 0, aimX: 0, aimY: 0, power: 0, spin: false, charging: false });
   const zoomRef = useRef(1);
 
   // Scroll aproxima/afasta a câmera; a tecla O reseta o zoom.
@@ -79,7 +79,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   const replayTRef = useRef(0);
   const prevBallRef = useRef({ x: 0, y: 0, vx: 0, vy: 0 });
   const postSfxAtRef = useRef(0);
-  const prevDashRef = useRef(false);
   const matchPointRef = useRef(false);
   const traumaRef = useRef(0);
   const pausedRef = useRef(false);
@@ -273,13 +272,12 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     const canvas = svgRef.current;
     if (!canvas) return;
     const onDown = (event: KeyboardEvent) => {
-      if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyP", "KeyO", "KeyR", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
+      if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyP", "KeyO", "KeyR", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
         gameAudio.ensure();
         if (document.activeElement === canvas) event.preventDefault();
         const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
         const onCanvas = document.activeElement === canvas;
         if (typing) return;
-        if (event.code === "KeyQ" && !event.repeat) inputRef.current.dashSeq += 1;
         if (event.code === "Space" && !event.repeat && onCanvas) beginCharge();
         if (event.code === "KeyP" && onCanvas) togglePause();
         if (event.code === "KeyO" && !event.repeat) zoomRef.current = 1;
@@ -521,7 +519,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       }
 
       // Áudio: chute e disco (salto de velocidade), parede e tabelas
-      // (inversão com o timbre do material), trave e dash próprio.
+      // (inversão com o timbre do material) e trave.
       {
         const sim = stateRef.current;
         const ball = sim.ball;
@@ -548,11 +546,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
             }
           }
         }
-        const meId = mode === "bot" ? "local" : playerId;
-        const me = sim.players.find((actor) => actor.id === meId);
-        const dashing = !!me && me.dashRemaining > 0;
-        if (dashing && !prevDashRef.current) gameAudio.play("dash", 0.8);
-        prevDashRef.current = dashing;
         prevBallRef.current = { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy };
       }
       renderMsAcc += performance.now() - tRender0;
@@ -927,21 +920,21 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
           tabIndex={0}
           className="game-canvas"
           role="img"
-          aria-label="FutBR: use WASD ou setas para mover, clique ou Espaço para carregar e soltar para finalizar, Q para dash, scroll para zoom e O para resetar o zoom"
+          aria-label="FutBR: use WASD ou setas para mover, clique ou Espaço para carregar e soltar para finalizar, scroll para zoom e O para resetar o zoom"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onContextMenu={(event) => event.preventDefault()}
         />
-        <TouchControls touchRef={touchRef} onKickStart={beginCharge} onKickEnd={releaseKick} onDash={() => { inputRef.current.dashSeq += 1; }} />
+        <TouchControls touchRef={touchRef} onKickStart={beginCharge} onKickEnd={releaseKick} />
         {mode === "online" && room?.status === "waiting" && <div className="game-waiting">{isHost ? "Convide jogadores e clique em Iniciar partida." : "Aguardando o dono iniciar a partida."}</div>}
         {goalNotice && <div key={goalNotice.id} className="game-goal-overlay" role="status"><span>GOOOL</span><strong className="game-goal-score"><Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={36} height={27} className="goal-flag" /><em className={goalNotice.team === "blue" ? "goal-scorer" : undefined}>{teamNameCap("blue")}</em>{goalNotice.blue} <i>X</i> {goalNotice.orange}<em className={goalNotice.team === "orange" ? "goal-scorer" : undefined}>{teamNameCap("orange")}</em><Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={36} height={27} className="goal-flag" /></strong><small>Equipe {teamName(goalNotice.team)} marcou</small></div>}
         {hud.winner && !goalNotice && <div className="game-waiting">Equipe {teamName(hud.winner)} venceu.</div>}
       </div>
 
       <div className="game-board-footer">
-        <span>WASD/setas mover / Segure clique ou Espaço para carregar o chute / Q dash / Scroll zoom / O resetar{training ? " / R bola ao centro" : ""}{mode === "bot" ? " / P pausar" : ""}</span>
+        <span>WASD/setas mover / Segure clique ou Espaço para carregar o chute / Scroll zoom / O resetar{training ? " / R bola ao centro" : ""}{mode === "bot" ? " / P pausar" : ""}</span>
         <span className="game-board-footer-right">
           {mode === "bot" && <button type="button" onClick={restartMatch} aria-label="Reiniciar partida" title="Reiniciar partida"><RefreshCcw size={15} /> Reiniciar</button>}
           {mode === "bot" && <button type="button" onClick={togglePause} aria-label={paused ? "Continuar" : "Pausar"} title={paused ? "Continuar (P)" : "Pausar (P)"}>{paused ? <Play size={15} /> : <Pause size={15} />} {paused ? "Continuar" : "Pausar"}</button>}
