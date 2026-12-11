@@ -18,3 +18,14 @@ export interface Article {
 export type ArticleInput = Omit<Article, "id" | "updatedAt" | "readingTime"> & {
   id?: string;
 };
+
+export interface Project {
+  id: string;
+  title: string;
+  summary: string;
+  url: string;
+  image: string;
+  featured: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

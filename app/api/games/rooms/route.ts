@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createGameRoom, gameFromString, isValidPlayerName, listGameRooms } from "@/lib/games";
+import { checkRoomRateLimit } from "@/lib/room-ratelimit";
 import { isSameOrigin } from "@/lib/request-security";
 
 export const runtime = "nodejs";
@@ -19,6 +20,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Origem inválida." }, { status: 403 });
+  if (!(await checkRoomRateLimit("create", request))) {
+    return NextResponse.json({ error: "Muitas salas criadas. Aguarde um minuto e tente novamente." }, { status: 429 });
+  }
   try {
     const body = await request.json();
     const game = gameFromString(body.game ?? "");

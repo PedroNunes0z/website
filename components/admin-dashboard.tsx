@@ -19,8 +19,9 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, useRef, useState } from "react";
+import { AdminProjects } from "@/components/admin-projects";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import type { Article, ArticleStatus } from "@/lib/types";
+import type { Article, ArticleStatus, Project } from "@/lib/types";
 import { getYouTubeEmbedUrl } from "@/lib/youtube";
 
 interface EditorState {
@@ -83,9 +84,11 @@ const snippets = [
 
 export function AdminDashboard({
   initialArticles,
+  initialProjects,
   storageConfigured,
 }: {
   initialArticles: Article[];
+  initialProjects: Project[];
   storageConfigured: boolean;
 }) {
   const router = useRouter();
@@ -94,6 +97,7 @@ export function AdminDashboard({
     initialArticles[0] ? articleToEditor(initialArticles[0]) : blankArticle(),
   );
   const [preview, setPreview] = useState(false);
+  const [tab, setTab] = useState<"articles" | "projects">("articles");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [showVideoInput, setShowVideoInput] = useState(false);
@@ -219,6 +223,8 @@ export function AdminDashboard({
           <span className="admin-label">Editorial console</span>
         </div>
         <nav aria-label="Ações administrativas">
+          <button type="button" aria-pressed={tab === "articles"} onClick={() => setTab("articles")}>Artigos</button>
+          <button type="button" aria-pressed={tab === "projects"} onClick={() => setTab("projects")}>Projetos</button>
           <Link href="/" target="_blank">Ver site <ExternalLink aria-hidden="true" /></Link>
           <button type="button" onClick={logout}>Sair <LogOut aria-hidden="true" /></button>
         </nav>
@@ -226,10 +232,13 @@ export function AdminDashboard({
 
       {!storageConfigured ? (
         <div className="admin-warning" role="status">
-          <strong>Modo de demonstração.</strong> Configure as variáveis do Upstash Redis para salvar, publicar e excluir artigos.
+          <strong>Modo de demonstração.</strong> Configure as variáveis do Upstash Redis para salvar, publicar e excluir artigos e projetos.
         </div>
       ) : null}
 
+      {tab === "projects" ? (
+        <AdminProjects initialProjects={initialProjects} />
+      ) : (
       <div className="admin-layout">
         <aside className="admin-sidebar">
           <div className="admin-sidebar-head">
@@ -320,6 +329,7 @@ export function AdminDashboard({
           </div>
         </section>
       </div>
+      )}
     </main>
   );
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LoginForm } from "@/app/admin/login/login-form";
+import { AsciiField } from "@/components/ascii-field";
 
 export const metadata: Metadata = {
   title: "Administração",
@@ -19,18 +20,16 @@ export default async function AdminLoginPage({
       <section className="login-panel">
         <Link className="brand" href="/">Pedro Nunes<span>.</span></Link>
         <div>
-          <p className="admin-eyebrow">Área restrita</p>
-          <h1>Conteúdo em órbita.</h1>
+          <h1>Conteúdo em órbita</h1>
           <p>Entre para criar, revisar e publicar artigos.</p>
         </div>
         <LoginForm destination={from} />
         <Link className="back-link" href="/">Voltar ao site</Link>
       </section>
       <aside className="login-art" aria-hidden="true">
-        <span className="login-sun" />
+        <AsciiField shape="pinch" muted className="login-ascii" />
         <span className="login-orbit login-orbit-one" />
         <span className="login-orbit login-orbit-two" />
-        <strong>ADMIN<br />CONSOLE</strong>
       </aside>
     </main>
   );

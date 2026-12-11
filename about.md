@@ -52,7 +52,7 @@ I am a **Full Stack Developer** focused on software engineering, backend develop
 
 My experience includes **REST APIs, authentication and authorization, relational and non-relational databases, caching, cloud infrastructure, performance optimization, responsive interfaces and generative AI integrations**.
 
-I work mainly with **Java, Spring Boot, TypeScript, React, Next.js, Node.js, PostgreSQL, Supabase, Redis and cloud technologies**.
+I work mainly with **Java, Spring Boot, TypeScript, React, Next.js, Node.js, PostgreSQL, Neon, Redis and cloud technologies**.
 
 ```java
 public class PedroNunes {
@@ -77,7 +77,6 @@ public class PedroNunes {
     private final String[] databases = {
         "PostgreSQL",
         "MongoDB",
-        "Supabase",
         "Redis"
     };
 
@@ -147,7 +146,6 @@ public class PedroNunes {
 
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge\&logo=postgresql\&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-4EA94B?style=for-the-badge\&logo=mongodb\&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-181818?style=for-the-badge\&logo=supabase\&logoColor=3ECF8E)
 ![Redis](https://img.shields.io/badge/redis-CC0000.svg?\&style=for-the-badge\&logo=redis\&logoColor=white)
 
 ---
@@ -191,8 +189,8 @@ public class PedroNunes {
 
 ## Instituto Federal do Sudeste de Minas Gerais
 
-**Full Stack Developer · PIBITI**
-`2025 · 2026`
+**Full Stack Developer / PIBITI**
+`2025–2026`
 
 Research and technological development project focused on a **Full Stack Progressive Web Application** for a nutritional behavior platform.
 
@@ -204,7 +202,7 @@ Main contributions:
 * Rate limiting and application security
 * Responsive interface focused on UX
 * Behavioral analysis algorithms
-* PostgreSQL persistence with Supabase
+* PostgreSQL persistence with Neon
 * Production deployment using Vercel
 
 **Stack**
@@ -213,7 +211,6 @@ Main contributions:
 ![Node.js](https://img.shields.io/badge/Node%20js-339933?style=for-the-badge\&logo=nodedotjs\&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge\&logo=tailwind-css\&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge\&logo=postgresql\&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-181818?style=for-the-badge\&logo=supabase\&logoColor=3ECF8E)
 ![Vercel](https://img.shields.io/badge/Vercel-000000?style=for-the-badge\&logo=vercel\&logoColor=white)
 
 ---
@@ -221,7 +218,7 @@ Main contributions:
 ## Descontey!
 
 **Full Stack Developer / Project Lead**
-`2025 · Present`
+`2025–Present`
 
 Full Stack platform focused on coupons, promotions, content management and scalable web infrastructure.
 
@@ -253,7 +250,6 @@ Main contributions:
 ![Radix UI](https://img.shields.io/badge/Radix_UI-161618?style=for-the-badge\&logo=radixui\&logoColor=white)
 ![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui-000000?style=for-the-badge\&logo=shadcnui\&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge\&logo=tailwind-css\&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-181818?style=for-the-badge\&logo=supabase\&logoColor=3ECF8E)
 ![Redis](https://img.shields.io/badge/redis-CC0000.svg?\&style=for-the-badge\&logo=redis\&logoColor=white)
 ![Cloudflare](https://img.shields.io/badge/Cloudflare-F38020?style=for-the-badge\&logo=Cloudflare\&logoColor=white)
 
@@ -323,7 +319,7 @@ Completed in **June 2026**
       <img src="https://hatscripts.github.io/circle-flags/flags/fi.svg" width="48" alt="Finland"/>
     </td>
     <td valign="middle">
-<strong>University of Helsinki · Finland</strong><br>
+<strong>University of Helsinki / Finland</strong><br>
       Java Programming MOOC & Full Stack Open
     </td>
   </tr>
@@ -385,7 +381,7 @@ Completed in **June 2026**
 ---
 
 <p align="center">
-  <sub>Software Engineering • Full Stack Development • Cloud Computing • Continuous Learning</sub>
+  <sub>Software Engineering / Full Stack Development / Cloud Computing / Continuous Learning</sub>
 </p>
 
 <!--

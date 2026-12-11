@@ -1,7 +1,7 @@
 import { getRedis } from "@/lib/redis";
 import type { GameInput, GameSnapshot } from "@/lib/game-engine";
 
-export type GameId = "haxball" | "hoquei";
+export type GameId = "haxball";
 export type GameTeam = "blue" | "orange";
 
 export interface GameRoomPlayer {
@@ -46,7 +46,7 @@ function roomIndex(game: GameId) {
 }
 
 export function gameFromString(value: string): GameId | null {
-  return value === "haxball" || value === "hoquei" ? value : null;
+  return value === "haxball" ? value : null;
 }
 
 export async function listGameRooms(game: GameId): Promise<GameRoom[]> {
@@ -152,10 +152,6 @@ export async function createGameRoom(game: GameId, name: string) {
   return { room, playerId, ownerToken, player: room.players[0] };
 }
 
-function maxPlayersPerTeam(game: GameId) {
-  return game === "haxball" ? 5 : 1;
-}
-
 const JOIN_ROOM_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 'NOT_FOUND' end
@@ -221,7 +217,7 @@ export async function joinGameRoom(game: GameId, id: string, playerId: string, n
   const result = await redis.eval<string[], string>(
     JOIN_ROOM_SCRIPT,
     [roomKey(id), roomIndex(game), snapshotKey(id), inputsKey(id), ownerTokenKey(id)],
-    [String(Date.now()), playerId, name, team, String(maxPlayersPerTeam(game)), game],
+    [String(Date.now()), playerId, name, team, "5", game],
   );
   if (result === "FULL") throw new Error("FULL");
   if (result !== "JOINED") throw new Error("NOT_FOUND");

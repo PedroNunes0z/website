@@ -1,0 +1,25 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+// Comentário de artigo. userId é o ID retornado pelo Neon Auth (sem FK:
+// a tabela de usuários vive no schema neon_auth, gerenciado pelo Neon).
+model Comment {
+  id         String   @id @default(uuid())
+  postId     String
+  userId     String
+  authorName String
+  content    String
+  imageUrl   String?
+  parentId   String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([postId])
+}

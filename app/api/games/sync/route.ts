@@ -61,7 +61,7 @@ export async function POST(req: Request) {
       const stored = serverSnapshot as GameSnapshot | null;
       const snapshot: GameSnapshot = stored && stored.field
         ? stored
-        : { game, field: fieldFor(game, room.players.length), goalPending: null, flags: pickTeamFlags(), players: [], ball: { x: 0, y: 0, vx: 0, vy: 0 }, score: { blue: 0, orange: 0 }, elapsed: 0, freeze: 0, winner: null, revision: 0 };
+        : { game, field: fieldFor(room.players.length), goalPending: null, flags: pickTeamFlags(), players: [], ball: { x: 0, y: 0, vx: 0, vy: 0 }, score: { blue: 0, orange: 0 }, elapsed: 0, freeze: 0, winner: null, revision: 0 };
       simulation = {
         snapshot,
         lastKicks: {},

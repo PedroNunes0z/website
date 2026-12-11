@@ -16,9 +16,20 @@ function sortByDate(articles: Article[]) {
   );
 }
 
-export async function getArticles(options: { includeDrafts?: boolean } = {}) {
+async function readArticlesFromStorage(): Promise<Article[] | null> {
   const redis = getReadRedis();
-  const stored = redis ? await redis.get<Article[]>(ARTICLES_KEY) : null;
+  if (!redis) return null;
+  try {
+    return await redis.get<Article[]>(ARTICLES_KEY);
+  } catch (error) {
+    // Storage indisponível (ex.: credencial inválida ou Upstash fora): o site segue com o seed.
+    console.warn("[articles] leitura do Redis falhou, usando seed:", error);
+    return null;
+  }
+}
+
+export async function getArticles(options: { includeDrafts?: boolean } = {}) {
+  const stored = await readArticlesFromStorage();
   const articles = stored ?? seedArticles;
   const visible = options.includeDrafts
     ? articles

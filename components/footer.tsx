@@ -7,12 +7,13 @@ export function Footer() {
       <div className="shell footer-grid">
         <div>
           <p className="footer-brand">Pedro Nunes<span>.</span></p>
-          <p className="footer-note">Software Engineering · Full Stack Development · Cloud Computing</p>
+          <p className="footer-note split-row"><span>Software Engineering</span><span>Full Stack Development</span><span>Cloud Computing</span></p>
         </div>
         <div className="footer-links">
           <a href="https://github.com/PedroNunes0z" target="_blank" rel="noreferrer">GitHub <ArrowUpRight aria-hidden="true" /></a>
           <a href="https://www.linkedin.com/in/pedro-nunes-dev-contato" target="_blank" rel="noreferrer">LinkedIn <ArrowUpRight aria-hidden="true" /></a>
           <a href="mailto:contato.pedronunes.dev@gmail.com">E-mail <ArrowUpRight aria-hidden="true" /></a>
+          <Link href="/projetos">Projetos</Link>
           <Link href="/admin">Admin</Link>
         </div>
       </div>

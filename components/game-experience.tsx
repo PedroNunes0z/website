@@ -2,32 +2,20 @@
 
 import { ArrowLeft, ArrowRight, Copy, Maximize2, Minimize2, Pause, Play, RefreshCcw, Users, Volume2, VolumeX } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { applyGoal, createBotGame, createOnlineGame, drawGame, goalMouth, pickTeamFlags, reconcileAuthoritativeState, resetPositions, stepGame, updateOnlineRoster, type BotCounts, type GameActor, type GameInput, type GameObject, type GameSnapshot } from "@/lib/game-engine";
+import { applyGoal, createBotGame, createOnlineGame, goalMouth, pickTeamFlags, reconcileAuthoritativeState, resetPositions, stepGame, TARGET_SCORE, updateOnlineRoster, type BotCounts, type BotDifficulty, type GameActor, type GameInput, type GameObject, type GameSnapshot } from "@/lib/game-engine";
 import type { GameId, GameRoom, GameTeam } from "@/lib/games";
 import { gameAudio } from "@/lib/game-audio";
-import { usePhaserEngine } from "@/lib/game-server";
-import { GeckosRoomTransport, LAN_URL_KEY } from "@/lib/geckos-room";
+import { GameRenderer } from "@/lib/game-renderer";
+import { SpacetimeRoomTransport } from "@/lib/spacetime-room";
 import { TouchControls, type TouchState } from "@/components/touch-controls";
 import { CountdownOverlay, useCountdown } from "@/components/countdown-overlay";
 
-const PhaserGame = dynamic(() => import("@/components/phaser-game").then((module) => module.PhaserGame), { ssr: false });
+const transportText = (udp: boolean) => (!udp ? "HTTP (sondagem)" : "UDP ativo");
 
-const labels = { haxball: "FutBR", hoquei: "Hóquei" };
-const descriptions = {
-  haxball: "O futebol brasileiro de arena: drible, chute no clique e até cinco por equipe.",
-  hoquei: "Hóquei de mesa em uma partida rápida de sete gols. Um jogador por equipe.",
-};
-
-const transportText = (udp: boolean, lan: boolean) => (!udp ? "HTTP (sondagem)" : lan ? "LAN ativa" : "UDP ativo");
-
-/** Nomes de exibição por jogo: verde contra amarela no FutBR. */
-const teamName = (game: GameId, team: GameTeam) =>
-  game === "hoquei" ? (team === "blue" ? "azul" : "vermelha") : (team === "blue" ? "verde" : "amarela");
-const teamNameCap = (game: GameId, team: GameTeam) =>
-  game === "hoquei" ? (team === "blue" ? "Azul" : "Vermelha") : (team === "blue" ? "Verde" : "Amarela");
+/** Nomes de exibição: verde contra amarela no FutBR. */
+const teamName = (team: GameTeam) => (team === "blue" ? "verde" : "amarela");
+const teamNameCap = (team: GameTeam) => (team === "blue" ? "Verde" : "Amarela");
 
 type RoomResponse = { room: GameRoom; playerId?: string; ownerToken?: string; player?: { id: string; team: GameTeam } };
 
@@ -37,27 +25,45 @@ async function readResponse<T>(response: Response): Promise<T> {
   return result as T;
 }
 
-function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onRoomUpdate }: {
+function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, onRoomUpdate }: {
   game: GameId;
   mode: "bot" | "online";
+  training?: boolean;
   bots: BotCounts;
   room: GameRoom | null;
   playerId: string | null;
   ownerToken: string | null;
-  quality: "auto" | "high" | "low";
   onRoomUpdate: (room: GameRoom | null) => void;
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stateRef = useRef<GameSnapshot>(createBotGame(game, bots));
+  const svgRef = useRef<SVGSVGElement>(null);
+  const rendererRef = useRef<GameRenderer | null>(null);
+  const stateRef = useRef<GameSnapshot>(createBotGame(bots));
   const roomRef = useRef(room);
-  const inputRef = useRef<GameInput>({ x: 0, y: 0, sprint: false, kickSeq: 0, dashSeq: 0, aimX: 0, aimY: 0, power: 0, spin: false, kickSpin: false, charging: false });
+  const inputRef = useRef<GameInput>({ x: 0, y: 0, kickSeq: 0, dashSeq: 0, aimX: 0, aimY: 0, power: 0, spin: false, charging: false });
+  const zoomRef = useRef(1);
+
+  // Scroll aproxima/afasta a câmera; a tecla O reseta o zoom.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.09 : 0.92;
+      zoomRef.current = Math.max(0.6, Math.min(2.4, zoomRef.current * factor));
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
+  const chargingRef = useRef(false);
+  const chargeStartedAtRef = useRef(0);
+  const pointerAimRef = useRef({ x: 0, y: 0, active: false });
   const remoteInputsRef = useRef<Record<string, GameInput>>({});
   const lastKicksRef = useRef<Record<string, number>>({});
   const targetRef = useRef<GameSnapshot | null>(null);
   const targetRevisionRef = useRef(-1);
   const hasAuthoritativeRef = useRef(false);
-  const geckosRef = useRef<GeckosRoomTransport | null>(null);
+  const spacetimeRef = useRef<SpacetimeRoomTransport | null>(null);
   const udpSnapTickRef = useRef(0);
   const keysRef = useRef<Set<string>>(new Set());
   const touchRef = useRef<TouchState>({ x: 0, y: 0, active: false });
@@ -78,8 +84,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
   const traumaRef = useRef(0);
   const pausedRef = useRef(false);
   const droppedRef = useRef(0);
-  // Degradação automática de qualidade quando o render não acompanha.
-  const qualityRef = useRef({ scale: 1, slow: 0, fast: 0 });
 
   const [hud, setHud] = useState({ blue: 0, orange: 0, elapsed: 0, winner: null as GameTeam | null, flags: pickTeamFlags() });
   const [goalNotice, setGoalNotice] = useState<{ team: GameTeam; blue: number; orange: number; id: number } | null>(null);
@@ -116,8 +120,11 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
 
   useEffect(() => {
     stateRef.current = mode === "online" && roomRef.current
-      ? createOnlineGame(game, roomRef.current.players)
-      : createBotGame(game, bots);
+      ? createOnlineGame(roomRef.current.players)
+      : createBotGame(bots);
+    rendererRef.current?.reset();
+    chargingRef.current = false;
+    inputRef.current.charging = false;
     lastKicksRef.current = {};
     remoteInputsRef.current = {};
     targetRef.current = null;
@@ -184,7 +191,10 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
   // Reinicia a partida contra bots do zero: placar, posições e contagem.
   const restartMatch = useCallback(() => {
     if (mode !== "bot") return;
-    stateRef.current = createBotGame(game, bots);
+    stateRef.current = createBotGame(bots);
+    rendererRef.current?.reset();
+    chargingRef.current = false;
+    inputRef.current.charging = false;
     lastKicksRef.current = {};
     bufferRef.current = [];
     replayRef.current = null;
@@ -205,32 +215,51 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
     const fresh = stateRef.current;
     setHud({ blue: 0, orange: 0, elapsed: 0, winner: null, flags: fresh.flags });
     startCountdown(600);
-  }, [game, mode, bots, startCountdown]);
+  }, [mode, bots, startCountdown]);
 
-  // Chute sem mira: encostou na bola (38px) + clique/Espaço = chute de
-  // potência fixa na direção em que a bola está, com leve antecipação.
-  const triggerKick = useCallback(() => {
+  // Chute/tacada com carga: segurar clique, Espaço ou o botão do toque
+  // aumenta a potência; soltar dispara. O motor valida alcance e cone.
+  const beginCharge = useCallback(() => {
     if (phaseRef.current === "replay") {
       finishReplay();
       return;
     }
     const snapshot = stateRef.current;
-    if (snapshot.game !== "haxball" || snapshot.freeze > 0 || snapshot.winner || phaseRef.current !== "play") return;
+    if (snapshot.freeze > 0 || snapshot.winner || phaseRef.current !== "play") return;
+    const meId = mode === "bot" ? "local" : playerId;
+    const me = snapshot.players.find((actor) => actor.id === meId && !actor.bot);
+    if (!me || me.cooldown > 0) return;
+    chargingRef.current = true;
+    chargeStartedAtRef.current = performance.now();
+    inputRef.current.charging = true;
+    inputRef.current.power = 0.3;
+    me.flash = 0.08;
+  }, [finishReplay, mode, playerId]);
+
+  const releaseKick = useCallback(() => {
+    if (!chargingRef.current) return;
+    chargingRef.current = false;
+    inputRef.current.charging = false;
+    const snapshot = stateRef.current;
+    if (snapshot.freeze > 0 || snapshot.winner || phaseRef.current !== "play") return;
     const meId = mode === "bot" ? "local" : playerId;
     const me = snapshot.players.find((actor) => actor.id === meId && !actor.bot);
     if (!me) return;
-    // Feedback imediato no aperto, acertando a bola ou não.
+    if (pointerAimRef.current.active) {
+      inputRef.current.aimX = pointerAimRef.current.x;
+      inputRef.current.aimY = pointerAimRef.current.y;
+    } else {
+      // Sem mouse: mira o gol adversário; o cone do motor ajusta o ângulo.
+      inputRef.current.aimX = me.x + (me.team === "blue" ? 1 : -1) * 1000;
+      inputRef.current.aimY = snapshot.ball.y * 0.35;
+    }
+    const heldFull = (performance.now() - chargeStartedAtRef.current) / 750 >= 1;
+    if (heldFull && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      traumaRef.current = Math.max(traumaRef.current, 0.45);
+    }
     me.flash = 0.18;
-    if (me.cooldown > 0) return;
-    const dx = snapshot.ball.x - me.x;
-    const dy = snapshot.ball.y - me.y;
-    if (dx * dx + dy * dy > 40 * 40) return;
-    inputRef.current.aimX = snapshot.ball.x + snapshot.ball.vx * 0.1;
-    inputRef.current.aimY = snapshot.ball.y + snapshot.ball.vy * 0.1;
-    inputRef.current.power = 0.62;
-    inputRef.current.kickSpin = false;
     inputRef.current.kickSeq += 1;
-  }, [finishReplay, mode, playerId]);
+  }, [mode, playerId]);
 
   // Pausa só no modo bot (no online a simulação é compartilhada).
   const togglePause = useCallback(() => {
@@ -241,22 +270,34 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
   }, [mode]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
+    const canvas = svgRef.current;
     if (!canvas) return;
     const onDown = (event: KeyboardEvent) => {
-      if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyF", "KeyQ", "KeyP", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"].includes(event.code)) {
+      if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyP", "KeyO", "KeyR", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
         gameAudio.ensure();
         if (document.activeElement === canvas) event.preventDefault();
         const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement;
         const onCanvas = document.activeElement === canvas;
-        if (game === "haxball" && event.code === "KeyQ" && !event.repeat && !typing) inputRef.current.dashSeq += 1;
-        if (game === "haxball" && event.code === "Space" && !typing && onCanvas) triggerKick();
-        if (event.code === "KeyP" && !typing && onCanvas) togglePause();
+        if (typing) return;
+        if (event.code === "KeyQ" && !event.repeat) inputRef.current.dashSeq += 1;
+        if (event.code === "Space" && !event.repeat && onCanvas) beginCharge();
+        if (event.code === "KeyP" && onCanvas) togglePause();
+        if (event.code === "KeyO" && !event.repeat) zoomRef.current = 1;
+        if (event.code === "KeyR" && !event.repeat && training) { const ball = stateRef.current.ball; ball.x = 0; ball.y = 0; ball.vx = 0; ball.vy = 0; ball.spin = 0; }
         keysRef.current.add(event.code);
       }
     };
-    const onUp = (event: KeyboardEvent) => { keysRef.current.delete(event.code); };
-    const onBlur = () => { keysRef.current.clear(); inputRef.current.x = 0; inputRef.current.y = 0; };
+    const onUp = (event: KeyboardEvent) => {
+      keysRef.current.delete(event.code);
+      if (event.code === "Space") releaseKick();
+    };
+    const onBlur = () => {
+      keysRef.current.clear();
+      inputRef.current.x = 0;
+      inputRef.current.y = 0;
+      chargingRef.current = false;
+      inputRef.current.charging = false;
+    };
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     window.addEventListener("blur", onBlur);
@@ -265,7 +306,17 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [game, triggerKick, togglePause]);
+  }, [game, beginCharge, releaseKick, togglePause, training]);
+
+  useEffect(() => {
+    const onPointerUp = () => releaseKick();
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, [releaseKick]);
 
   useEffect(() => {
     // Busca e decodifica os sons cedo (sem precisar de gesto); o contexto
@@ -275,9 +326,10 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
     gameAudio.startMatch();
     gameAudio.stopMenu();
     if (mode === "bot") startCountdown(600);
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d", { alpha: false, desynchronized: true });
-    if (!canvas || !ctx) return;
+    if (!rendererRef.current) rendererRef.current = new GameRenderer();
+    const svg = svgRef.current;
+    if (!svg) return;
+    rendererRef.current.mount(svg);
     let frame = 0;
     let lastTime = performance.now();
     let hudTime = lastTime;
@@ -286,18 +338,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
     let simMsAcc = 0;
     let renderMsAcc = 0;
     let fpsWindowStart = lastTime;
-
-    const resize = () => {
-      const bounds = canvas.getBoundingClientRect();
-      const effective = quality === "high" ? 1 : quality === "low" ? 0.65 : qualityRef.current.scale;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2) * effective;
-      canvas.width = Math.max(1, Math.round(bounds.width * dpr));
-      canvas.height = Math.max(1, Math.round(bounds.height * dpr));
-    };
-
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
-    resize();
 
     // Passo fixo de 60 Hz desacoplado do render: a SIM anda em cadência
     // constante (anti-espiral com teto de 4 passos) e o FPS mede só o desenho.
@@ -316,34 +356,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         const draw = Math.round((renderMsAcc / Math.max(1, fpsFrames)) * 10) / 10;
         const simMs = Math.round((simMsAcc / Math.max(1, simSteps)) * 100) / 100;
         fpsRef.current = fps;
-        // Degradação automática (só no modo auto): 3 janelas lentas reduzem
-        // o render para 65%; 6 janelas boas restauram 100%.
-        const auto = qualityRef.current;
-        if (quality === "auto") {
-          if (fps < 40) {
-            auto.slow += 1;
-            auto.fast = 0;
-          } else if (fps > 55) {
-            auto.fast += 1;
-            auto.slow = 0;
-          } else {
-            auto.slow = 0;
-            auto.fast = 0;
-          }
-          if (auto.slow >= 3 && auto.scale > 0.65) {
-            auto.scale = 0.65;
-            auto.slow = 0;
-            auto.fast = 0;
-            resize();
-            console.info("[Perf] FPS baixo: render em 65% até recuperar.");
-          } else if (auto.fast >= 6 && auto.scale < 1) {
-            auto.scale = 1;
-            auto.slow = 0;
-            auto.fast = 0;
-            resize();
-            console.info("[Perf] FPS recuperado: render em 100%.");
-          }
-        }
         // Flush único a cada 500ms: evita re-render por medição de rede.
         setMetrics({ ping: pingRef.current, fps, sim, draw, simMs });
         if (droppedRef.current > 0) {
@@ -363,7 +375,11 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
       const keysY = Number(keys.has("KeyS") || keys.has("ArrowDown")) - Number(keys.has("KeyW") || keys.has("ArrowUp"));
       inputRef.current.x = touch.active ? touch.x : keysX;
       inputRef.current.y = touch.active ? touch.y : keysY;
-      inputRef.current.sprint = keys.has("ShiftLeft") || keys.has("ShiftRight");
+      if (chargingRef.current) {
+        const ratio = Math.min(1, (now - chargeStartedAtRef.current) / 750);
+        inputRef.current.power = 0.3 + 0.7 * ratio;
+        inputRef.current.charging = true;
+      }
 
       const currentRoom = roomRef.current;
       const host = mode === "online" && currentRoom?.ownerId === playerId && !!ownerToken;
@@ -396,19 +412,18 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         deferGoal: canReplay,
         onGoal: fireGoal,
         onCross: () => {
-          if (canReplay) gameAudio.play("net", 1, game);
+          if (canReplay) gameAudio.play("net", 1);
         },
       };
 
       const localId = mode === "bot" ? "local" : (playerId ?? "");
-      const hideNames = quality === "low" || qualityRef.current.scale < 1;
 
       // Câmera fixa no centro do campo: sempre alinhada e enquadrada.
       // O zoom enche a tela conforme o tamanho do mapa.
       const st = stateRef.current;
       const fw = st.field.w;
       const fh = st.field.h;
-      const zoom = Math.max(1, Math.min(1160 / fw, 760 / fh) * 0.85);
+      const zoom = Math.max(1, Math.min(1400 / fw, 760 / fh) * 0.85) * zoomRef.current;
       const cam = { x: 0, y: 0, zoom };
       // Tremor do gol: impulso que decai em ~1s, sem mexer no replay.
       if (traumaRef.current > 0 && phaseRef.current !== "replay") {
@@ -417,10 +432,15 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         cam.x += shove * (Math.random() * 2 - 1);
         cam.y += shove * (Math.random() * 2 - 1);
       }
+      const renderOptions = {
+        localPlayerId: localId,
+        cam,
+        now: now / 1000,
+      };
 
       // Pausado: congela tudo e só desenha o quadro parado.
       if (pausedRef.current) {
-        drawGame(ctx, stateRef.current, localId, { hideNames, cam });
+        rendererRef.current?.draw(stateRef.current, renderOptions);
         frame = requestAnimationFrame(run);
         return;
       }
@@ -491,13 +511,13 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         }
         if (replayTRef.current >= replay.duration) {
           finishReplay();
-          drawGame(ctx, stateRef.current, localId, { hideNames, cam });
+          rendererRef.current?.draw(stateRef.current, renderOptions);
         } else {
           const frame = replay.frames[replay.index];
-          drawGame(ctx, { ...stateRef.current, players: frame.players, ball: frame.ball }, localId, { hideNames, cam });
+          rendererRef.current?.draw({ ...stateRef.current, players: frame.players, ball: frame.ball }, renderOptions);
         }
       } else {
-        drawGame(ctx, stateRef.current, localId, { hideNames, cam });
+        rendererRef.current?.draw(stateRef.current, renderOptions);
       }
 
       // Áudio: chute e disco (salto de velocidade), parede e tabelas
@@ -509,21 +529,21 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         const prevSpeed = Math.sqrt(prev.vx * prev.vx + prev.vy * prev.vy);
         const curSpeed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
         if (curSpeed - prevSpeed > 250) {
-          gameAudio.play("kick", curSpeed / 700, sim.game);
+          gameAudio.play("kick", curSpeed / 700);
         } else if (curSpeed > 120 && ((prev.vx > 0) !== (ball.vx > 0) || (prev.vy > 0) !== (ball.vy > 0))) {
-          gameAudio.play("wall", curSpeed / 800, sim.game);
+          gameAudio.play("wall", curSpeed / 800);
         }
         if (curSpeed > 180 && now - postSfxAtRef.current > 400) {
           const hw = sim.field.w / 2;
-          const mouth = goalMouth(sim.game, hw);
-          const postHalf = sim.game === "haxball" ? 85 : 62;
+          const mouth = goalMouth(hw);
+          const postHalf = 85;
           for (const px of [-mouth, mouth]) {
             for (const py of [-postHalf, postHalf]) {
               const pdx = ball.x - px;
               const pdy = ball.y - py;
               if (pdx * pdx + pdy * pdy < 30 * 30) {
                 postSfxAtRef.current = now;
-                gameAudio.play("post", 1, sim.game);
+                gameAudio.play("post", 1);
               }
             }
           }
@@ -531,7 +551,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         const meId = mode === "bot" ? "local" : playerId;
         const me = sim.players.find((actor) => actor.id === meId);
         const dashing = !!me && me.dashRemaining > 0;
-        if (dashing && !prevDashRef.current) gameAudio.play("dash", 0.8, sim.game);
+        if (dashing && !prevDashRef.current) gameAudio.play("dash", 0.8);
         prevDashRef.current = dashing;
         prevBallRef.current = { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy };
       }
@@ -568,7 +588,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
         const state = stateRef.current;
         setHud({ blue: state.score.blue, orange: state.score.orange, elapsed: state.elapsed, winner: state.winner, flags: state.flags });
         // Match-point empatado: batidas em loop até sair o gol do título.
-        const target = state.game === "haxball" ? 5 : 7;
+        const target = TARGET_SCORE;
         const matchPoint = !state.winner && state.score.blue === state.score.orange && state.score.blue === target - 1;
         if (matchPoint && !matchPointRef.current) {
           matchPointRef.current = true;
@@ -584,8 +604,8 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
     };
 
     frame = requestAnimationFrame(run);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); gameAudio.stopMatch(); gameAudio.stopStomps(); };
-  }, [game, mode, playerId, ownerToken, quality, finishReplay, countdownFrozen, startCountdown]);
+    return () => { cancelAnimationFrame(frame); gameAudio.stopMatch(); gameAudio.stopStomps(); };
+  }, [game, mode, playerId, ownerToken, finishReplay, countdownFrozen, startCountdown]);
 
   const acceptTarget = useCallback((snapshot: GameSnapshot, hard = false) => {
     const current = targetRef.current;
@@ -657,12 +677,12 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
   // Sem canal push, a sala chega pelo UDP (jogo) e pela sondagem HTTP
   // (lobby e fallback): resync periódico + heartbeat cobrem elenco e status.
 
-  // Via rápida UDP (geckos.io no Render ou na LAN) para inputs/snapshots. O
-  // HTTP continua persistindo tudo no Redis. Sem servidor, segue só no HTTP.
+  // Via rápida SpacetimeDB para inputs/snapshots. O HTTP continua
+  // persistindo tudo no Redis. Sem conexão, segue só no HTTP.
   useEffect(() => {
-    if (mode !== "online" || !roomId || !playerId || !GeckosRoomTransport.available()) return;
-    const transport = new GeckosRoomTransport();
-    geckosRef.current = transport;
+    if (mode !== "online" || !roomId || !playerId || !SpacetimeRoomTransport.available()) return;
+    const transport = new SpacetimeRoomTransport();
+    spacetimeRef.current = transport;
     let disposed = false;
     const timer = setInterval(() => {
       if (!disposed) setUdpLive(transport.status === "connected");
@@ -686,7 +706,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
       disposed = true;
       clearInterval(timer);
       transport.close();
-      if (geckosRef.current === transport) geckosRef.current = null;
+      if (spacetimeRef.current === transport) spacetimeRef.current = null;
     };
   }, [mode, roomId, playerId, game, acceptTarget]);
 
@@ -738,7 +758,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
       const currentRoom = roomRef.current;
       const host = currentRoom?.ownerId === playerId && !!ownerToken;
       const playing = currentRoom?.status === "playing";
-      const udp = geckosRef.current;
+      const udp = spacetimeRef.current;
       const udpConnected = !!udp && udp.status === "connected";
       const stats = netStatsRef.current;
 
@@ -795,7 +815,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
       if (stats.lastDiag === 0) stats.lastDiag = now;
       const diagWindow = now - stats.lastDiag;
       if (diagWindow >= 2000) {
-        const via = udpConnected ? (udp && udp.lan ? "lan" : "udp") : "http";
+        const via = udpConnected ? "udp" : "http";
         console.info(`[Net] sala=${roomId} via=${via} post=${pingRef.current}ms fps=${Math.round(fpsRef.current)} inputs=${Math.round((stats.inputSends * 1000) / diagWindow)}/s publicados=${Math.round((stats.snapshotSends * 1000) / diagWindow)}/s recebidos=${Math.round((stats.snapshots * 1000) / diagWindow)}/s atraso=${stats.driftMs}ms host=${host ? "sim" : "não"}`);
         stats.inputSends = 0;
         stats.snapshotSends = 0;
@@ -827,15 +847,32 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
     return () => { active = false; clearTimeout(timer); };
   }, [game, mode, roomId, playerId, udpLive, resync]);
 
-  const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const aimAtPointer = (event: React.PointerEvent<SVGSVGElement>) => {
+    const point = rendererRef.current?.pointToField(event.clientX, event.clientY) ?? { x: 0, y: 0 };
+    pointerAimRef.current = { x: point.x, y: point.y, active: true };
+    inputRef.current.aimX = point.x;
+    inputRef.current.aimY = point.y;
+  };
+
+  const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     event.currentTarget.focus();
     gameAudio.ensure();
     if (phaseRef.current === "replay") {
       finishReplay();
       return;
     }
-    if (game !== "haxball" || event.button !== 0) return;
-    triggerKick();
+    if (event.button !== 0) return;
+    aimAtPointer(event);
+    beginCharge();
+  };
+
+  const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (event.pointerType !== "mouse" && event.buttons === 0) return;
+    aimAtPointer(event);
+  };
+
+  const onPointerUp = () => {
+    releaseKick();
   };
 
   const toggleFullscreen = async () => {
@@ -848,43 +885,63 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
   };
 
   const time = `${String(Math.floor(hud.elapsed / 60)).padStart(2, "0")}:${String(Math.floor(hud.elapsed % 60)).padStart(2, "0")}`;
+  const targetScore = TARGET_SCORE;
   // Semáforo da conexão: verde estável, amarelo atento, vermelho ruim.
   const pingTone = metrics.ping < 80 ? "ok" : metrics.ping < 180 ? "mid" : "bad";
   const fpsTone = metrics.fps > 55 ? "ok" : metrics.fps > 35 ? "mid" : "bad";
   const simTone = metrics.sim >= 55 ? "ok" : "bad";
-  const lan = GeckosRoomTransport.isLan();
-  const homeDot = game === "hoquei" ? "blue" : "green";
-  const awayDot = game === "hoquei" ? "red" : "yellow";
   return (
     <div ref={boardRef} className="game-board-wrap">
       <div className="game-board-hud">
-        <div><span className={`score-dot ${homeDot}`} /> {teamNameCap(game, "blue")} <strong>{hud.blue}</strong></div>
-        <span className="game-timer">{time}</span>
-        <div><strong>{hud.orange}</strong> {teamNameCap(game, "orange")} <span className={`score-dot ${awayDot}`} /></div>
+        <div className="game-score-team">
+          <Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={22} height={16} className="game-hud-flag" />
+          <span className="game-score-name">{teamNameCap("blue")}</span>
+          <strong>{hud.blue}</strong>
+        </div>
+        <div className="game-clock" aria-label={`Tempo ${time}`}>
+          <span>{time}</span>
+          <small>até {targetScore}</small>
+        </div>
+        <div className="game-score-team away">
+          <strong>{hud.orange}</strong>
+          <span className="game-score-name">{teamNameCap("orange")}</span>
+          <Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={22} height={16} className="game-hud-flag" />
+        </div>
         <button type="button" className="game-fullscreen-button" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? "Sair da tela cheia" : "Colocar jogo em tela cheia"} title={isFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
       </div>
 
       <div className="game-canvas-shell">
         <div className="game-net-hud" role="status" aria-label="Desempenho e conexão">
-          {mode === "online" && <span className="game-net-hud-mode">{!roomId || !playerId ? "Preparando sala…" : transportText(udpLive, lan)}</span>}
+          {mode === "online" && <span className="game-net-hud-mode">{!roomId || !playerId ? "Preparando sala…" : transportText(udpLive)}</span>}
           {mode === "online" && <span className={`game-net-hud-${pingTone}`}><i aria-hidden="true" />ping {metrics.ping}ms</span>}
           <span className={`game-net-hud-${simTone}`}><i aria-hidden="true" />sim {metrics.sim}</span>
           <span className={`game-net-hud-${fpsTone}`}><i aria-hidden="true" />fps {metrics.fps}</span>
           <span className="game-net-hud-mode"><i aria-hidden="true" />draw {metrics.draw}ms</span>
         </div>
-        {replayBadge && <button type="button" className="game-replay-badge" onClick={() => finishReplay()}><strong>Replay</strong> · clique para pular</button>}
+        {replayBadge && <button type="button" className="game-replay-badge" onClick={() => finishReplay()}><strong>Replay</strong> / clique para pular</button>}
         <CountdownOverlay value={countValue} />
         {paused && <div className="game-waiting">Pausado. Aperte P para continuar.</div>}
 
-        <canvas ref={canvasRef} tabIndex={0} className="game-canvas" aria-label={`${labels[game]}: use WASD para mover${game === "haxball" ? ", clique ou Espaço para chutar" : ""}`} onPointerDown={onPointerDown} onContextMenu={(event) => event.preventDefault()} />
-        <TouchControls game={game} touchRef={touchRef} keysRef={keysRef} onKick={() => triggerKick()} onDash={() => { inputRef.current.dashSeq += 1; }} />
+        <svg
+          ref={svgRef}
+          tabIndex={0}
+          className="game-canvas"
+          role="img"
+          aria-label="FutBR: use WASD ou setas para mover, clique ou Espaço para carregar e soltar para finalizar, Q para dash, scroll para zoom e O para resetar o zoom"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onContextMenu={(event) => event.preventDefault()}
+        />
+        <TouchControls touchRef={touchRef} onKickStart={beginCharge} onKickEnd={releaseKick} onDash={() => { inputRef.current.dashSeq += 1; }} />
         {mode === "online" && room?.status === "waiting" && <div className="game-waiting">{isHost ? "Convide jogadores e clique em Iniciar partida." : "Aguardando o dono iniciar a partida."}</div>}
-        {goalNotice && <div key={goalNotice.id} className="game-goal-overlay" role="status"><span>GOOOL</span><strong><Image src={`/games/flags/4x3/${hud.flags[goalNotice.team]}.svg`} alt="" width={28} height={21} className="goal-flag" /> {goalNotice.blue} <i>·</i> {goalNotice.orange}</strong><small>Equipe {teamName(game, goalNotice.team)}</small></div>}
-        {hud.winner && !goalNotice && <div className="game-waiting">Equipe {teamName(game, hud.winner)} venceu.</div>}
+        {goalNotice && <div key={goalNotice.id} className="game-goal-overlay" role="status"><span>GOOOL</span><strong className="game-goal-score"><Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={36} height={27} className="goal-flag" /><em className={goalNotice.team === "blue" ? "goal-scorer" : undefined}>{teamNameCap("blue")}</em>{goalNotice.blue} <i>X</i> {goalNotice.orange}<em className={goalNotice.team === "orange" ? "goal-scorer" : undefined}>{teamNameCap("orange")}</em><Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={36} height={27} className="goal-flag" /></strong><small>Equipe {teamName(goalNotice.team)} marcou</small></div>}
+        {hud.winner && !goalNotice && <div className="game-waiting">Equipe {teamName(hud.winner)} venceu.</div>}
       </div>
 
       <div className="game-board-footer">
-        <span>WASD ou setas: mover {game === "haxball" ? " · Clique ou Espaço: chute · Shift: correr · Q: dash na direção do movimento" : " · Empurre o disco para marcar gols"}{mode === "bot" ? " · P: pausar" : ""}</span>
+        <span>WASD/setas mover / Segure clique ou Espaço para carregar o chute / Q dash / Scroll zoom / O resetar{training ? " / R bola ao centro" : ""}{mode === "bot" ? " / P pausar" : ""}</span>
         <span className="game-board-footer-right">
           {mode === "bot" && <button type="button" onClick={restartMatch} aria-label="Reiniciar partida" title="Reiniciar partida"><RefreshCcw size={15} /> Reiniciar</button>}
           {mode === "bot" && <button type="button" onClick={togglePause} aria-label={paused ? "Continuar" : "Pausar"} title={paused ? "Continuar (P)" : "Pausar (P)"}>{paused ? <Play size={15} /> : <Pause size={15} />} {paused ? "Continuar" : "Pausar"}</button>}
@@ -898,7 +955,8 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, quality, onR
 
 export function GameExperience({ game }: { game: GameId }) {
   const [mode, setMode] = useState<"bot" | "online">("bot");
-  const [bots, setBots] = useState<BotCounts>({ blue: 1, orange: 2 });
+  const [bots, setBots] = useState<BotCounts>({ blue: 1, orange: 2, difficulty: "normal" });
+  const [training, setTraining] = useState(false);
   const [name, setName] = useState(() => typeof window === "undefined" ? "" : (sessionStorage.getItem("pedro-games-name") ?? ""));
   const [team, setTeam] = useState<GameTeam>("orange");
   const [roomCode, setRoomCode] = useState("");
@@ -908,48 +966,20 @@ export function GameExperience({ game }: { game: GameId }) {
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const phaser = usePhaserEngine();
-  const [lanUrl, setLanUrl] = useState(() => {
-    if (typeof window === "undefined") return "";
-    try {
-      return window.localStorage.getItem(LAN_URL_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const [lanSaved, setLanSaved] = useState(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      return (window.localStorage.getItem(LAN_URL_KEY) ?? "").length > 0;
-    } catch {
-      return false;
-    }
-  });
   // Fluxo FutBR com cara de jogo: menu, ajustes, pré-partida e partida.
-  const isFutBR = game === "haxball";
   const [futScreen, setFutScreen] = useState<"menu" | "setup" | "match" | "settings">("menu");
-  const [quality, setQuality] = useState<"auto" | "high" | "low">(() => {
-    if (typeof window === "undefined") return "auto";
-    try {
-      const saved = window.localStorage.getItem("pedro-games-quality");
-      return saved === "high" || saved === "low" ? saved : "auto";
-    } catch {
-      return "auto";
-    }
-  });
   const [volume, setVolume] = useState(() => gameAudio.getVolume());
   // O FutBR tem página própria; os links de sala acompanham a página atual.
-  const gamePath = game === "haxball" ? "/futbr" : `/games/${game}`;
+  const gamePath = "/futbr";
 
   // Tema do menu toca sozinho nas telas (o contexto libera no gesto).
   useEffect(() => {
-    if (!isFutBR) return;
     if (room?.status === "playing") return;
     if (futScreen === "menu" || futScreen === "settings" || futScreen === "setup") {
       gameAudio.preload();
       gameAudio.playMenu();
     }
-  }, [isFutBR, futScreen, room]);
+  }, [futScreen, room]);
 
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("room")?.toUpperCase() ?? "";
@@ -957,7 +987,7 @@ export function GameExperience({ game }: { game: GameId }) {
     const timer = setTimeout(async () => {
       console.log(`[Game] Auto-joining room: ${requested}`);
       setMode("online");
-      if (game === "haxball") setFutScreen("setup");
+      setFutScreen("setup");
       setRoomCode(requested);
       const saved = sessionStorage.getItem(`pedro-games:${game}:${requested}`);
       if (!saved) return;
@@ -1063,7 +1093,7 @@ export function GameExperience({ game }: { game: GameId }) {
     }
     window.history.replaceState({}, "", gamePath);
     setRoom(null); setPlayerId(null); setOwnerToken(null); void loadRooms();
-    if (game === "haxball") setFutScreen("setup");
+    setFutScreen("setup");
   };
 
   const startRoom = async () => {
@@ -1088,42 +1118,22 @@ export function GameExperience({ game }: { game: GameId }) {
     }
   }, [gamePath]);
 
-  const max = game === "haxball" ? 5 : 1;
-  const numero = game === "haxball" ? "01" : "02";
+  const max = 5;
   // FutBR online: partida montada (dono iniciou ou convidado sincronizou)
   // leva do pré-jogo ao campo sem estado extra.
-  const screen = isFutBR && futScreen === "setup" && mode === "online" && room?.status === "playing" ? "match" : futScreen;
-  const showSetup = !isFutBR || screen === "setup";
-  const showMatch = !isFutBR || screen === "match";
+  const screen = futScreen === "setup" && mode === "online" && room?.status === "playing" ? "match" : futScreen;
+  const showSetup = screen === "setup";
+  const showMatch = screen === "match";
   const exitMatch = () => {
     gameAudio.ensure();
     if (mode === "online" && room) void leaveRoom();
     else setFutScreen("setup");
   };
   return (
-    <main className={isFutBR ? "game-experience game-futbr shell" : "game-experience shell"}>
-      {!isFutBR && (
-        <>
-          <div className="game-crumb">
-            <Link href="/games"><ArrowLeft size={15} /> Todos os jogos</Link>
-            <span>/</span>
-            <span>{labels[game]}</span>
-          </div>
-
-          <div className="game-page-heading">
-            <div>
-              <p className="eyebrow">Playground / {numero}</p>
-              <h1>{labels[game]}<span>.</span>{isFutBR && <em className="futbr-flag" aria-label="Brasil">🇧🇷</em>}</h1>
-              <p>{descriptions[game]}</p>
-            </div>
-          </div>
-        </>
-      )}
-
-      {isFutBR && futScreen === "menu" && (
+    <main className="game-experience game-futbr shell">
+      {futScreen === "menu" && (
         <div className="futbr-menu">
-          <span className="futbr-flag-lg" role="img" aria-label="Bandeira do Brasil">🇧🇷</span>
-          <p className="eyebrow">O futebol brasileiro de arena</p>
+          <span className="futbr-flag-lg" role="img" aria-label="Bandeira do Brasil"><Image src="/games/flags/4x3/br.svg" alt="" width={64} height={43} /></span>
           <h2 className="futbr-logo">FutBR<span>.</span></h2>
           <p>Drible, chute no clique e até cinco por equipe. Escolha como entrar em campo.</p>
           <label className="futbr-name-row">Seu nome
@@ -1137,9 +1147,8 @@ export function GameExperience({ game }: { game: GameId }) {
         </div>
       )}
 
-      {isFutBR && futScreen === "settings" && (
+      {futScreen === "settings" && (
         <div className="futbr-menu">
-          <p className="eyebrow">Ajustes</p>
           <h2 className="futbr-logo">Opções<span>.</span></h2>
           <div className="futbr-settings">
             <label>Volume do jogo
@@ -1147,13 +1156,6 @@ export function GameExperience({ game }: { game: GameId }) {
                 <input type="range" min={0} max={100} value={Math.round(volume * 100)} onChange={(event) => { const next = Number(event.target.value) / 100; gameAudio.setVolume(next); setVolume(next); }} aria-label="Volume do jogo" />
                 <strong>{Math.round(volume * 100)}%</strong>
               </span>
-            </label>
-            <label>Qualidade do render
-              <select value={quality} onChange={(event) => { const next = event.target.value as "auto" | "high" | "low"; try { window.localStorage.setItem("pedro-games-quality", next); } catch { /* sem storage */ } setQuality(next); }}>
-                <option value="auto">Automática</option>
-                <option value="high">Alta</option>
-                <option value="low">Leve</option>
-              </select>
             </label>
             <label>Seu nome nas salas
               <input value={name} maxLength={20} onChange={(event) => { setName(event.target.value); try { sessionStorage.setItem("pedro-games-name", event.target.value); } catch { /* sem storage */ } }} placeholder="Seu nome" />
@@ -1170,30 +1172,38 @@ export function GameExperience({ game }: { game: GameId }) {
             <button role="tab" aria-selected={mode === "bot"} className={mode === "bot" ? "active" : ""} onClick={() => { if (room) void leaveRoom(); setMode("bot"); setError(""); }}>Versus bot</button>
             <button role="tab" aria-selected={mode === "online"} className={mode === "online" ? "active" : ""} onClick={() => { setMode("online"); setError(""); }}>Salas online</button>
           </div>
-          {isFutBR && <div className="futbr-back-row"><button type="button" onClick={() => { if (room) void leaveRoom(); setFutScreen("menu"); }}><ArrowLeft size={15} /> Menu</button></div>}
+          <div className="futbr-back-row"><button type="button" onClick={() => { if (room) void leaveRoom(); setFutScreen("menu"); }}><ArrowLeft size={15} /> Menu</button></div>
 
       {mode === "bot" ? (
 
         <div className="game-setup">
           <div>
             <span className="game-overline">Partida local</span>
-            <h2>{game === "haxball" ? "Monte as equipes" : "Você contra um bot"}</h2>
-            <p>{game === "haxball" ? "Escolha quantos bots entram em campo para simular um jogo completo." : "Teste o controle e a física numa partida rápida."}</p>
+            <h2>{training ? "Treino livre" : "Monte as equipes"}</h2>
+            <p>{training ? "Sem bots: só você e a bola para testar a física. Tecla R recoloca a bola no centro." : "Escolha quantos bots entram em campo e o nível da IA."}</p>
           </div>
-          {game === "haxball" && (
-            <div className="bot-counts">
-              <label>Aliados (0 a 4)
-                <select value={bots.blue} onChange={(event) => setBots((value) => ({ ...value, blue: Number(event.target.value) }))}>
-                  {Array.from({ length: 5 }, (_, index) => <option key={index} value={index}>{index}</option>)}
-                </select>
-              </label>
-              <label>Adversários (1 a 5)
-                <select value={bots.orange} onChange={(event) => setBots((value) => ({ ...value, orange: Number(event.target.value) }))}>
-                  {Array.from({ length: 5 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-                </select>
-              </label>
-            </div>
-          )}
+          <label className="check-field" style={{ marginBottom: 16 }}><input type="checkbox" checked={training} onChange={(event) => setTraining(event.target.checked)} /> Modo treino — sem bots, só física</label>
+          <div className="bot-counts">
+            {!training && (<>
+                <label>Aliados (0 a 4)
+                  <select value={bots.blue} onChange={(event) => setBots((value) => ({ ...value, blue: Number(event.target.value) }))}>
+                    {Array.from({ length: 5 }, (_, index) => <option key={index} value={index}>{index}</option>)}
+                  </select>
+                </label>
+                <label>Adversários (1 a 5)
+                  <select value={bots.orange} onChange={(event) => setBots((value) => ({ ...value, orange: Number(event.target.value) }))}>
+                    {Array.from({ length: 5 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
+                  </select>
+                </label>
+            <label>Dificuldade dos bots
+              <select value={bots.difficulty ?? "normal"} onChange={(event) => setBots((value) => ({ ...value, difficulty: event.target.value as BotDifficulty }))}>
+                <option value="easy">Fácil</option>
+                <option value="normal">Normal</option>
+                <option value="hard">Difícil</option>
+              </select>
+            </label>
+            </>)}
+          </div>
         </div>
       ) : (
         <div className="game-online-panel">
@@ -1211,8 +1221,8 @@ export function GameExperience({ game }: { game: GameId }) {
                   </label>
                   <label>Equipe ao entrar
                     <select value={team} onChange={(event) => setTeam(event.target.value as GameTeam)}>
-                      <option value="blue">{teamNameCap(game, "blue")}</option>
-                      <option value="orange">{teamNameCap(game, "orange")}</option>
+                      <option value="blue">{teamNameCap("blue")}</option>
+                      <option value="orange">{teamNameCap("orange")}</option>
                     </select>
                   </label>
                   <button type="button" className="game-primary-button" disabled={busy || name.trim().length < 2} onClick={() => void createRoom()}>Criar sala <ArrowRight size={15} /></button>
@@ -1224,19 +1234,6 @@ export function GameExperience({ game }: { game: GameId }) {
                   <input value={roomCode} maxLength={8} onChange={(event) => setRoomCode(event.target.value.toUpperCase())} placeholder="XXXXXXXX" />
                 </label>
                 <button type="button" className="button" onClick={() => { if (roomCode) void joinRoom(roomCode); }}>Entrar</button>
-              </div>
-
-              <div className="game-room-lan">
-                <div>
-                  <span className="game-overline">Rede local (LAN)</span>
-                  <p>Sem internet: rode o servidor na sua máquina (<code>cd game-server e npm run dev</code>) e informe o endereço aqui nos aparelhos da mesma rede.</p>
-                </div>
-                <label>Servidor LAN
-                  <input value={lanUrl} onChange={(event) => setLanUrl(event.target.value)} placeholder="http://192.168.0.10:9208" inputMode="url" />
-                </label>
-                {lanSaved
-                  ? <button type="button" onClick={() => { try { window.localStorage.removeItem(LAN_URL_KEY); } catch { /* sem storage */ } setLanUrl(""); setLanSaved(false); }}>Usar online</button>
-                  : <button type="button" disabled={!/^https?:\/\/.+/.test(lanUrl.trim())} onClick={() => { try { window.localStorage.setItem(LAN_URL_KEY, lanUrl.trim().replace(/\/$/, "")); } catch { /* sem storage */ } setLanSaved(true); }}>Usar LAN</button>}
               </div>
 
               <div className="game-room-list-head">
@@ -1273,13 +1270,13 @@ export function GameExperience({ game }: { game: GameId }) {
 
               <div className="game-roster">
                 <div>
-                  <strong>Equipe {teamName(game, "blue")}</strong>
+                  <strong>Equipe {teamName("blue")}</strong>
                   {room.players.filter((p) => p.team === "blue").map((p) => (
                     <span key={p.id}>{p.name}{p.id === playerId ? " (você)" : ""}</span>
                   ))}
                 </div>
                 <div>
-                  <strong>Equipe {teamName(game, "orange")}</strong>
+                  <strong>Equipe {teamName("orange")}</strong>
                   {room.players.filter((p) => p.team === "orange").map((p) => (
                     <span key={p.id}>{p.name}{p.id === playerId ? " (você)" : ""}</span>
                   ))}
@@ -1297,35 +1294,32 @@ export function GameExperience({ game }: { game: GameId }) {
           {error && <p role="alert" className="game-error">{error}</p>}
         </div>
       )}
-      {isFutBR && mode === "bot" && (
-        <div className="futbr-start-row"><button type="button" className="game-primary-button" onClick={() => { gameAudio.ensure(); setFutScreen("match"); }}>Entrar em campo <ArrowRight size={16} /></button></div>
+      {mode === "bot" && (
+        <div className="futbr-start-row"><button type="button" className="game-primary-button" onClick={() => { gameAudio.ensure(); if (training) setBots({ blue: 0, orange: 0, difficulty: "normal" }); setFutScreen("match"); }}>Entrar em campo <ArrowRight size={16} /></button></div>
       )}
         </>
       )}
 
       {showMatch && (mode === "bot" || room) && (
         <>
-          {isFutBR && <div className="futbr-back-row"><button type="button" onClick={exitMatch}><ArrowLeft size={15} /> Sair da partida</button></div>}
-          {mode === "bot" && phaser
-        ? <PhaserGame key={`phaser-${game}-${bots.blue}-${bots.orange}`} game={game} bots={bots} />
-        : <GameCanvas
-          key={`${game}-${mode}-${bots.blue}-${bots.orange}-${room?.id ?? "local"}`}
-          game={game}
-          mode={mode}
-          bots={bots}
-          room={room}
-          playerId={playerId}
-          ownerToken={ownerToken}
-          quality={quality}
-          onRoomUpdate={onRoomUpdate}
-        />
-          }
+          <div className="futbr-back-row"><button type="button" onClick={exitMatch}><ArrowLeft size={15} /> Sair da partida</button></div>
+          <GameCanvas
+            key={`${game}-${mode}-${bots.blue}-${bots.orange}-${bots.difficulty ?? "normal"}-${room?.id ?? "local"}`}
+            game={game}
+            mode={mode}
+            training={training}
+            bots={bots}
+            room={room}
+            playerId={playerId}
+            ownerToken={ownerToken}
+            onRoomUpdate={onRoomUpdate}
+          />
         </>
       )}
 
       <div className="game-notes">
-        <div><Users size={19} /><span>{game === "haxball" ? "Até cinco por equipe nas salas online" : "Um jogador por equipe nas salas online"}</span></div>
-        <p>Todos preveem a partida a 60 fps e convergem pelo estado autoritativo do criador da sala, via UDP, LAN ou HTTP. O indicador mostra ping, SIM (física) e FPS (render): verde estável, amarelo atento, vermelho instável.</p>
+        <div><Users size={19} /><span>Até cinco por equipe nas salas online</span></div>
+        <p>Todos preveem a partida a 60 fps e convergem pelo estado autoritativo do criador da sala, via UDP ou HTTP. O indicador mostra ping, SIM (física) e FPS (render): verde estável, amarelo atento, vermelho instável.</p>
       </div>
     </main>
   );

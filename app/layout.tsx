@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { SITE_URL } from "@/lib/site-url";
-import { JetBrains_Mono, Tektur } from "next/font/google";
+import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import { NeonAuthProvider } from "@/components/neon-auth-provider";
 import "highlight.js/styles/github-dark.css";
 import "./globals.css";
 
-const tektur = Tektur({
+const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
   variable: "--font-display",
   display: "swap",
@@ -57,8 +58,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="pt-BR" className={`${tektur.variable} ${jetBrainsMono.variable}`}>
-      <body>{children}</body>
+    <html lang="pt-BR" className={`${spaceGrotesk.variable} ${jetBrainsMono.variable}`}>
+      <body><NeonAuthProvider>{children}</NeonAuthProvider></body>
     </html>
   );
 }

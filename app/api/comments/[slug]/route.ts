@@ -1,8 +1,10 @@
 import { put, del } from "@vercel/blob";
+import { Ratelimit } from "@upstash/ratelimit";
 import { NextRequest, NextResponse } from "next/server";
-import { getCommentSession } from "@/lib/comment-auth";
+import { z } from "zod";
+import { getNeonUser } from "@/lib/neon-auth";
 import { CommentModerationError, moderateCommentImage, moderateCommentText } from "@/lib/comment-moderation";
-import { deleteComment, enforceCommentRate, getComment, listComments, saveComment, saveRating, type StoredComment } from "@/lib/comments";
+import { deleteCommentByOwner, getComment, listComments, saveComment, saveRating, type StoredComment } from "@/lib/comments";
 import { getArticleBySlug } from "@/lib/articles";
 import { getRedis } from "@/lib/redis";
 import { getClientAddress, isSameOrigin } from "@/lib/request-security";
@@ -10,15 +12,30 @@ import { isAdminSession } from "@/lib/auth";
 
 interface Context { params: Promise<{ slug: string }> }
 
+const redis = getRedis();
+const commentLimiter = redis
+  ? new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(3, "60 s"), prefix: "comments:post" })
+  : null;
+
+const createCommentSchema = z.object({
+  content: z.string().trim().min(2).max(2000),
+  parentId: z.string().trim().min(1).max(64).optional(),
+  rating: z.number().int().min(1).max(5).optional(),
+});
+
 async function articleFor(context: Context) {
   const { slug } = await context.params;
   return slug.length <= 120 ? getArticleBySlug(slug) : null;
 }
 
+function displayName(user: NonNullable<Awaited<ReturnType<typeof getNeonUser>>>) {
+  return user.name?.trim() || user.email.split("@")[0] || "Leitor";
+}
+
 export async function GET(_request: NextRequest, context: Context) {
   const article = await articleFor(context);
   if (!article) return NextResponse.json({ error: "Artigo não encontrado." }, { status: 404 });
-  const [data, user, admin] = await Promise.all([listComments(article.id), getCommentSession(), isAdminSession()]);
+  const [data, user, admin] = await Promise.all([listComments(article.id), getNeonUser(), isAdminSession()]);
   const values = Object.values(data.ratings).map(Number).filter((value) => Number.isInteger(value) && value >= 1 && value <= 5);
   const comments = data.comments.map((comment) => ({
     id: comment.id, authorName: comment.authorName, body: comment.body,
@@ -28,35 +45,64 @@ export async function GET(_request: NextRequest, context: Context) {
   return NextResponse.json({
     comments,
     rating: { count: values.length, average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0, mine: user ? Number(data.ratings[user.id] ?? 0) : 0 },
-    user,
+    user: user ? { id: user.id, name: displayName(user) } : null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest, context: Context) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Origem inválida." }, { status: 403 });
-  const user = await getCommentSession();
+  if (Number(request.headers.get("content-length") ?? 0) > 3 * 1024 * 1024) return NextResponse.json({ error: "Envio muito grande." }, { status: 413 });
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return NextResponse.json({ error: "Envio inválido." }, { status: 400 });
+  }
+
+  // Honeypot anti-bot: campo oculto preenchido indica robô. Sucesso
+  // silencioso, sem gravar no banco e sem tocar no cache.
+  if (String(form.get("website") ?? "").trim()) {
+    return NextResponse.json({ ok: true }, { status: 201 });
+  }
+
+  const user = await getNeonUser();
   if (!user) return NextResponse.json({ error: "Entre na sua conta para comentar." }, { status: 401 });
   const article = await articleFor(context);
   if (!article) return NextResponse.json({ error: "Artigo não encontrado." }, { status: 404 });
-  if (!getRedis()) return NextResponse.json({ error: "Comentários indisponíveis no momento." }, { status: 503 });
-  if (Number(request.headers.get("content-length") ?? 0) > 3 * 1024 * 1024) return NextResponse.json({ error: "Envio muito grande." }, { status: 413 });
-  if (!(await enforceCommentRate(`post:${user.id}`, 3, 60)) || !(await enforceCommentRate(`post-ip:${getClientAddress(request)}`, 12, 60))) {
-    return NextResponse.json({ error: "Limite de 3 comentários por minuto. Tente novamente em instantes." }, { status: 429 });
+
+  if (commentLimiter) {
+    const byUser = await commentLimiter.limit(`user:${user.id}`);
+    const byIp = byUser.success
+      ? await commentLimiter.limit(`ip:${getClientAddress(request)}`)
+      : byUser;
+    if (!byUser.success || !byIp.success) {
+      return NextResponse.json({ error: "Limite de 3 comentários por minuto. Tente novamente em instantes." }, { status: 429 });
+    }
   }
+
   try {
-    const form = await request.formData();
-    const body = String(form.get("body") ?? "").trim();
-    const parentId = String(form.get("parentId") ?? "").trim() || null;
-    const ratingValue = String(form.get("rating") ?? "");
-    const rating = ratingValue ? Number(ratingValue) : null;
+    const ratingRaw = String(form.get("rating") ?? "");
+    const parsed = createCommentSchema.safeParse({
+      content: String(form.get("body") ?? ""),
+      parentId: String(form.get("parentId") ?? "").trim() || undefined,
+      rating: ratingRaw === "" ? undefined : Number(ratingRaw),
+    });
+    if (!parsed.success) {
+      const onContent = parsed.error.issues[0]?.path[0] === "content";
+      return NextResponse.json(
+        { error: onContent ? "Escreva entre 2 e 2.000 caracteres." : "Dados inválidos." },
+        { status: 400 },
+      );
+    }
+    const { content: body, parentId, rating } = parsed.data;
     const image = form.get("image");
-    if (body.length < 2 || body.length > 2000) return NextResponse.json({ error: "Escreva entre 2 e 2.000 caracteres." }, { status: 400 });
-    if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 5)) return NextResponse.json({ error: "A nota deve ser de 1 a 5." }, { status: 400 });
+
     if (parentId) {
       const parent = await getComment(parentId);
       if (!parent || parent.articleId !== article.id || parent.parentId) return NextResponse.json({ error: "Resposta inválida." }, { status: 400 });
     }
-    await moderateCommentText(`${user.name}\n${body}`);
+    await moderateCommentText(`${displayName(user)}\n${body}`);
     let imageUrl: string | null = null;
     if (image instanceof File && image.size > 0) {
       if (!process.env.BLOB_READ_WRITE_TOKEN) return NextResponse.json({ error: "Upload de imagens indisponível no momento." }, { status: 503 });
@@ -66,14 +112,14 @@ export async function POST(request: NextRequest, context: Context) {
       imageUrl = blob.url;
     }
     const comment: StoredComment = {
-      id: crypto.randomUUID(), articleId: article.id, authorId: user.id, authorName: user.name,
-      body, imageUrl, parentId, createdAt: new Date().toISOString(),
+      id: crypto.randomUUID(), articleId: article.id, authorId: user.id, authorName: displayName(user),
+      body, imageUrl, parentId: parentId ?? null, createdAt: new Date().toISOString(),
     };
     try {
       await saveComment(comment);
-      if (rating !== null && !parentId) await saveRating(article.id, user.id, rating);
+      if (rating !== undefined && !parentId) await saveRating(article.id, user.id, rating);
     } catch (error) {
-      await deleteComment(comment).catch(() => {});
+      await deleteCommentByOwner(comment.id, user.id).catch(() => null);
       if (imageUrl) await del(imageUrl).catch(() => {});
       throw error;
     }
@@ -91,7 +137,7 @@ export async function POST(request: NextRequest, context: Context) {
 
 export async function DELETE(request: NextRequest, context: Context) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Origem inválida." }, { status: 403 });
-  const user = await getCommentSession();
+  const user = await getNeonUser();
   const admin = await isAdminSession();
   if (!user && !admin) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   const article = await articleFor(context);
@@ -100,8 +146,13 @@ export async function DELETE(request: NextRequest, context: Context) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Comentário inválido." }, { status: 400 });
   const comment = await getComment(id);
   if (!comment || comment.articleId !== article.id) return NextResponse.json({ error: "Comentário não encontrado." }, { status: 404 });
-  if (!admin && comment.authorId !== user?.id) return NextResponse.json({ error: "Não autorizado." }, { status: 403 });
-  await deleteComment(comment);
-  if (comment.imageUrl) await del(comment.imageUrl).catch(() => {});
+  // Anti-IDOR: a exclusão exige id + userId do dono gravado no banco.
+  // Para o admin, o userId vem do próprio registro (moderação), nunca do cliente.
+  const ownerId = admin ? comment.authorId : user!.id;
+  const deleted = await deleteCommentByOwner(id, ownerId);
+  if (deleted === null && await getComment(id)) {
+    return NextResponse.json({ error: "Não autorizado." }, { status: 403 });
+  }
+  if (deleted?.imageUrl) await del(deleted.imageUrl).catch(() => {});
   return NextResponse.json({ ok: true });
 }

@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Braces, CloudCog, DatabaseZap, Gauge, Layers3, ShieldCheck } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { FaAws, FaJava, FaNodeJs } from "react-icons/fa";
 import {
@@ -16,8 +17,10 @@ import { ArticleCard } from "@/components/article-card";
 import { Footer } from "@/components/footer";
 import { Header } from "@/components/header";
 import { SectionHeading } from "@/components/section-heading";
-import { UniverseScene } from "@/components/universe-scene";
+import { AsciiField } from "@/components/ascii-field";
+import GradientASCII from "@/components/GradientASCII";
 import { getArticles } from "@/lib/articles";
+import { getFeaturedProject } from "@/lib/projects";
 
 const stack = [
   { label: "Java", icon: FaJava },
@@ -71,37 +74,66 @@ export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const articles = (await getArticles()).slice(0, 3);
+  const featuredProject = await getFeaturedProject();
 
   return (
     <>
       <Header />
       <main>
-        <section className="hero shell" aria-labelledby="hero-title">
-          <div className="hero-copy">
-            <p className="eyebrow">Full Stack Developer</p>
-            <h1 id="hero-title">
-              Software com
-              <strong>engenharia, clareza</strong>
-              e escala.
-            </h1>
-            <p className="hero-intro">
-              Eu sou Pedro Nunes. Transformo desafios complexos em produtos digitais rápidos,
-              seguros e fáceis de evoluir.
-            </p>
-            <div className="hero-actions">
-              <a className="button button-primary" href="#projetos">
-                Explorar trabalho <ArrowDownRight aria-hidden="true" />
-              </a>
-              <a className="text-link" href="https://github.com/PedroNunes0z" target="_blank" rel="noreferrer">
-                GitHub <ArrowUpRight aria-hidden="true" />
-              </a>
+        <section className="hero" aria-labelledby="hero-title">
+          <div className="hero-bg" aria-hidden="true">
+            <AsciiField shape="rise" cellSize={13} scale={1.6} density={0.95} glyphOpacity={0.58} scrambleRadius={0.22} clickEffect="wave" speed={0.7} flow={0.55} />
+          </div>
+          <div className="shell hero-inner">
+            <div className="hero-copy">
+              <h1 id="hero-title">
+                Software com
+                <strong>engenharia, clareza</strong>
+                e escala
+              </h1>
+              <p className="hero-intro">
+                Eu sou Pedro Nunes. Transformo desafios complexos em produtos digitais rápidos,
+                seguros e fáceis de evoluir.
+              </p>
+              <div className="hero-actions">
+                <a className="button button-primary" href="#projetos">
+                  Explorar trabalho <ArrowDownRight aria-hidden="true" />
+                </a>
+                <a className="text-link" href="https://github.com/PedroNunes0z" target="_blank" rel="noreferrer">
+                  GitHub <ArrowUpRight aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+            <div className="hero-ascii-panel" aria-hidden="true">
+              <GradientASCII
+                colors={["#78350f", "#f59e0b", "#ffffff"]}
+                shape="eclipse"
+                characters=" 01"
+                cellSize={15}
+                density={0.8}
+                glyphOpacity={0.85}
+                glow={0.2}
+                depthOfField={0}
+                flicker={0.2}
+                softness={0.5}
+                scale={0.75}
+                flow={0.5}
+                speed={1}
+                gradientOpacity={0.9}
+                grain={0.08}
+                variation={7}
+                mouseInteraction
+                scrambleRadius={0.1}
+                clickEffect="wave"
+                intro
+                lightMode={false}
+              />
             </div>
           </div>
-          <UniverseScene />
           <div className="hero-index" aria-hidden="true">
             <span>01</span>
             <span>/</span>
-            <span>04</span>
+            <span>05</span>
           </div>
         </section>
 
@@ -116,8 +148,7 @@ export default async function Home() {
         <section className="section shell capabilities" aria-labelledby="skills-title">
           <SectionHeading
             index="02"
-            eyebrow="Competências"
-            title="Do conceito à produção."
+            title="Do conceito à produção"
             description="Engenharia aplicada em todas as camadas para construir produtos coerentes, rápidos e sustentáveis."
           />
           <div className="capability-grid">
@@ -143,12 +174,24 @@ export default async function Home() {
           <div className="shell">
             <SectionHeading
               index="03"
-              eyebrow="Impacto"
-              title="Complexidade convertida em resultado."
+              title="Complexidade convertida em resultado"
             />
+            {featuredProject ? (
+              <article className="featured-project">
+                {featuredProject.image ? <Image className="featured-project-img" src={featuredProject.image} alt="" fill sizes="(max-width: 860px) 100vw, 1180px" /> : null}
+                <div className="featured-project-body">
+                  <span className="featured-project-tag">Projeto principal</span>
+                  <h3>{featuredProject.title}</h3>
+                  <p>{featuredProject.summary}</p>
+                  {featuredProject.url ? (
+                    <a href={featuredProject.url} target="_blank" rel="noreferrer">Visitar projeto <ArrowUpRight aria-hidden="true" /></a>
+                  ) : null}
+                </div>
+              </article>
+            ) : null}
             <div className="impact-grid">
               <div className="impact-story">
-                <p className="impact-label">Descontey! · 2025 · presente</p>
+                <p className="impact-label split-row"><span>Descontey!</span><span>2025</span><span>presente</span></p>
                 <h3 id="impact-title">Infraestrutura preparada para milhares de decisões simultâneas.</h3>
                 <p>
                   Liderança técnica e desenvolvimento full stack de uma plataforma de cupons,
@@ -171,7 +214,7 @@ export default async function Home() {
         </section>
 
         <section className="section shell about-section" id="sobre" aria-labelledby="about-title">
-          <SectionHeading index="04" eyebrow="Sobre" title="Construir bem é pensar além do código." />
+          <SectionHeading index="04" title="Construir bem é pensar além do código" />
           <div className="about-grid">
             <div className="about-code" aria-hidden="true">
               <div className="code-toolbar"><span /><span /><span /><em>PedroNunes.java</em></div>
@@ -199,8 +242,7 @@ export default async function Home() {
           <div className="shell">
             <SectionHeading
               index="05"
-              eyebrow="Artigos"
-              title="Notas sobre engenharia e produto."
+              title="Notas sobre engenharia e produto"
               description="Experimentos, decisões e aprendizados compartilhados de forma direta."
             />
             <div className="article-grid">
@@ -215,7 +257,7 @@ export default async function Home() {
         <section className="contact-section">
           <div className="shell contact-inner">
             <p>Tem um desafio interessante?</p>
-            <h2>Vamos construir algo que permaneça relevante.</h2>
+            <h2>Vamos construir algo que permaneça relevante</h2>
             <a className="button contact-button" href="mailto:contato.pedronunes.dev@gmail.com">
               contato.pedronunes.dev@gmail.com <ArrowUpRight aria-hidden="true" />
             </a>

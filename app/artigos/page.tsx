@@ -20,7 +20,7 @@ export default async function ArticlesPage() {
       <main className="inner-page">
         <section className="page-hero shell">
           <div className="section-kicker"><span>05</span><span>Artigos</span></div>
-          <h1>Ideias que sobrevivem ao deploy.</h1>
+          <h1>Ideias que sobrevivem ao deploy</h1>
           <p>
             Notas de campo sobre engenharia de software, arquitetura e as decisões que tornam
             produtos digitais mais claros, rápidos e confiáveis.

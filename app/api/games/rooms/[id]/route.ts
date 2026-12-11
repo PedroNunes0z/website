@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { heartbeatGameRoom, joinGameRoom, leaveGameRoom, startGameRoom, gameFromString, isValidPlayerName, type GameTeam } from "@/lib/games";
+import { checkRoomRateLimit } from "@/lib/room-ratelimit";
 import { isSameOrigin } from "@/lib/request-security";
 
 export const runtime = "nodejs";
@@ -16,6 +17,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const game = gameFromString(body.game ?? "");
     if (!game) return NextResponse.json({ error: "Jogo inválido." }, { status: 400 });
     if (body.action === "join") {
+      if (!(await checkRoomRateLimit("join", request))) {
+        return NextResponse.json({ error: "Muitas tentativas de entrar. Aguarde um minuto e tente novamente." }, { status: 429 });
+      }
       if (!isValidPlayerName(body.name) || typeof body.playerId !== "string" || body.playerId.length > 64) {
         return NextResponse.json({ error: "Informe nome e jogador válidos." }, { status: 400 });
       }

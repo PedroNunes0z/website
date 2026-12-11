@@ -3,8 +3,8 @@
  * procedural (Web Audio API, zero dependências).
  *
  * Amostras e momentos:
- * - `kick.mp3` pé na bola; `puck-hit.mp3` taco e tabelas no gelo;
- * - `futebol_beam.mp3` traves nos dois jogos; `net-hit.mp3` rede no gol;
+ * - `kick.mp3` pé na bola;
+ * - `futebol_beam.mp3` traves; `net-hit.mp3` rede no gol;
  * - `dash.mp3`/`dash2.mp3` alternados no dash;
  * - `metal-whistle.mp3` e `one-metal-whistle.mp3` apito de início,
  *   `end-metal-whistle.mp3` apito final;
@@ -23,11 +23,9 @@
  */
 
 type SfxKind = "kick" | "wall" | "post" | "goal" | "dash" | "net" | "commentary" | "whistleStart" | "whistleEnd" | "ui";
-type GameKind = "haxball" | "hoquei";
 
 const FILES = {
   kick: "/games/sounds/kick.mp3",
-  puck: "/games/sounds/puck-hit.mp3",
   beam: "/games/sounds/futebol_beam.mp3",
   net: "/games/sounds/net-hit.mp3",
   dashA: "/games/sounds/dash.mp3",
@@ -374,34 +372,26 @@ class GameAudio {
     }, 2500);
   }
 
-  play(kind: SfxKind, intensity = 1, game: GameKind = "haxball"): void {
+  play(kind: SfxKind, intensity = 1): void {
     if (this.muted) return;
     this.ensure();
     if (!this.ctx) return;
     const power = Math.max(0.15, Math.min(1, intensity));
     switch (kind) {
       case "kick":
-        if (game === "hoquei") {
-          if (!this.playSample("puck", jitter(1, 0.08), 1.0 * power)) {
-            this.thump(220, 0.09, 0.45 * power);
-          }
-        } else if (!this.playSample("kick", jitter(1, 0.08), 1.0 * power)) {
+        if (!this.playSample("kick", jitter(1, 0.08), 1.0 * power)) {
           this.thump(150, 0.13, 0.5 * power);
           this.noiseHit(0.07, 900, 0.25 * power);
         }
         break;
       case "wall":
         // Mesmo material, abafado: tom mais grave com passa-baixa.
-        if (game === "hoquei") {
-          if (!this.playSample("puck", jitter(0.8, 0.07), 0.7 * power, 1200)) {
-            this.noiseHit(0.08, 500, 0.4 * power);
-          }
-        } else if (!this.playSample("kick", jitter(0.68, 0.06), 0.7 * power, 700)) {
+        if (!this.playSample("kick", jitter(0.68, 0.06), 0.7 * power, 700)) {
           this.noiseHit(0.08, 420, 0.4 * power);
         }
         break;
       case "post":
-        if (!this.playSample("beam", game === "hoquei" ? jitter(1.15, 0.06) : jitter(1, 0.05), 1.0 * power)) {
+        if (!this.playSample("beam", jitter(1, 0.05), 1.0 * power)) {
           this.metallic(740);
         }
         break;

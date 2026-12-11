@@ -13,10 +13,7 @@ type Props = {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const game = gameFromString((await params).game);
   if (!game) return {};
-  if (game === "haxball") {
-    return { title: "FutBR | Pedro Nunes", description: "O futebol brasileiro de arena em página própria." };
-  }
-  return { title: "Hóquei | Games | Pedro Nunes", description: "Jogue Hóquei contra bots ou em salas públicas online." };
+  return { title: "FutBR | Pedro Nunes", description: "O futebol brasileiro de arena em página própria." };
 }
 
 export default async function GamePage({ params, searchParams }: Props) {

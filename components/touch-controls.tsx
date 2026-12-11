@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, type MutableRefObject } from "react";
-import type { GameId } from "@/lib/games";
 
 export interface TouchState {
   x: number;
@@ -10,10 +9,9 @@ export interface TouchState {
 }
 
 interface TouchControlsProps {
-  game: GameId;
   touchRef: MutableRefObject<TouchState>;
-  keysRef: MutableRefObject<Set<string>>;
-  onKick: () => void;
+  onKickStart: () => void;
+  onKickEnd: () => void;
   onDash: () => void;
 }
 
@@ -22,10 +20,9 @@ interface TouchControlsProps {
  * Aparece apenas em aparelhos com ponteiro touch (`pointer: coarse`).
  *
  * O analógico escreve direto no `touchRef`, que o loop do jogo prefere às
- * teclas quando ativo. O botão CORRER segura um Shift virtual no `keysRef`,
- * então o loop não precisa de nenhum caso especial para ele.
+ * teclas quando ativo.
  */
-export function TouchControls({ game, touchRef, keysRef, onKick, onDash }: TouchControlsProps) {
+export function TouchControls({ touchRef, onKickStart, onKickEnd, onDash }: TouchControlsProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef<HTMLDivElement>(null);
 
@@ -74,46 +71,39 @@ export function TouchControls({ game, touchRef, keysRef, onKick, onDash }: Touch
       >
         <div ref={stickRef} className="touch-stick" aria-hidden="true" />
       </div>
-      {game === "haxball" && (
-        <div className="touch-buttons">
-          <button
-            type="button"
-            className="touch-btn touch-run"
-            aria-label="Segure para correr"
-            onPointerDown={() => keysRef.current.add("ShiftLeft")}
-            onPointerUp={() => keysRef.current.delete("ShiftLeft")}
-            onPointerCancel={() => keysRef.current.delete("ShiftLeft")}
-            onPointerLeave={() => keysRef.current.delete("ShiftLeft")}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            CORRER
-          </button>
-          <button
-            type="button"
-            className="touch-btn touch-dash"
-            aria-label="Dash"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              onDash();
-            }}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            DASH
-          </button>
-          <button
-            type="button"
-            className="touch-btn touch-kick"
-            aria-label="Chutar"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              onKick();
-            }}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            CHUTAR
-          </button>
-        </div>
-      )}
+      <div className="touch-buttons">
+        <button
+          type="button"
+          className="touch-btn touch-dash"
+          aria-label="Dash"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            onDash();
+          }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          DASH
+        </button>
+        <button
+          type="button"
+          className="touch-btn touch-kick"
+          aria-label="Segure para carregar o chute"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            onKickStart();
+          }}
+          onPointerUp={(event) => {
+            event.preventDefault();
+            onKickEnd();
+          }}
+          onPointerCancel={() => onKickEnd()}
+          onPointerLeave={() => onKickEnd()}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          CHUTAR
+        </button>
+      </div>
     </div>
   );
 }

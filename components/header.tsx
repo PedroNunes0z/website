@@ -7,6 +7,7 @@ import { useState } from "react";
 const links = [
   { href: "/#skills", label: "Skills" },
   { href: "/#sobre", label: "Sobre" },
+  { href: "/projetos", label: "Projetos" },
   { href: "/artigos", label: "Artigos" },
   { href: "/games", label: "Games" },
 ];

@@ -2,6 +2,9 @@ import { ArrowUpRight, Clock3 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { Article } from "@/lib/types";
+import { AsciiField } from "@/components/ascii-field";
+
+const FALLBACK_SHAPES = ["eclipse", "rise", "horizon"] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -19,8 +22,8 @@ export function ArticleCard({ article, index }: { article: Article; index: numbe
             <Image src={article.coverImage} alt="" fill sizes="(max-width: 780px) 100vw, 33vw" />
           ) : (
             <div className="article-visual-fallback" aria-hidden="true">
+              <AsciiField shape={FALLBACK_SHAPES[index % FALLBACK_SHAPES.length]} muted />
               <span>{String(index + 1).padStart(2, "0")}</span>
-              <span className="article-orbit" />
             </div>
           )}
           <ArrowUpRight className="article-arrow" aria-hidden="true" />

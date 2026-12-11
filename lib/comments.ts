@@ -1,3 +1,5 @@
+import type { Comment } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
 import { getReadRedis, getRedis } from "@/lib/redis";
 
 export interface StoredComment {
@@ -11,49 +13,105 @@ export interface StoredComment {
   createdAt: string;
 }
 
-const indexKey = (articleId: string) => `pedronunes:comments:v1:${articleId}:index`;
-const itemKey = (id: string) => `pedronunes:comments:v1:item:${id}`;
 const ratingKey = (articleId: string) => `pedronunes:comments:v1:${articleId}:ratings`;
+const commentsCacheKey = (postId: string) => `comments:${postId}`;
+const COMMENTS_CACHE_TTL_SECONDS = 3600;
 
-export async function listComments(articleId: string) {
+function toStored(comment: Comment): StoredComment {
+  return {
+    id: comment.id,
+    articleId: comment.postId,
+    authorId: comment.userId,
+    authorName: comment.authorName,
+    body: comment.content,
+    imageUrl: comment.imageUrl,
+    parentId: comment.parentId,
+    createdAt: comment.createdAt.toISOString(),
+  };
+}
+
+export async function invalidateCommentsCache(postId: string) {
+  await getRedis()?.del(commentsCacheKey(postId)).catch(() => undefined);
+}
+
+export async function listComments(postId: string) {
   const redis = getReadRedis();
-  if (!redis) return { comments: [] as StoredComment[], ratings: {} as Record<string, number> };
-  const ids = await redis.zrange<string[]>(indexKey(articleId), 0, 99, { rev: true });
-  const [items, ratings] = await Promise.all([
-    Promise.all(ids.map((id) => redis.get<StoredComment>(itemKey(id)))),
-    redis.hgetall<Record<string, number>>(ratingKey(articleId)),
-  ]);
-  return { comments: items.filter((item): item is StoredComment => item !== null), ratings: ratings ?? {} };
+
+  let comments: StoredComment[] | null = null;
+  if (redis) {
+    try {
+      comments = await redis.get<StoredComment[]>(commentsCacheKey(postId));
+    } catch {
+      comments = null;
+    }
+  }
+
+  if (!comments) {
+    const rows = await prisma.comment.findMany({
+      where: { postId },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    comments = rows.map(toStored);
+    if (redis) {
+      await redis
+        .set(commentsCacheKey(postId), comments, { ex: COMMENTS_CACHE_TTL_SECONDS })
+        .catch(() => undefined);
+    }
+  }
+
+  let ratings: Record<string, number> = {};
+  if (redis) {
+    try {
+      ratings = (await redis.hgetall<Record<string, number>>(ratingKey(postId))) ?? {};
+    } catch {
+      ratings = {};
+    }
+  }
+  return { comments, ratings };
 }
 
 export async function getComment(id: string) {
-  return getRedis()?.get<StoredComment>(itemKey(id)) ?? null;
+  const comment = await prisma.comment.findUnique({ where: { id } });
+  return comment ? toStored(comment) : null;
 }
 
 export async function saveComment(comment: StoredComment) {
-  const redis = getRedis();
-  if (!redis) throw new Error("STORAGE_NOT_CONFIGURED");
-  await redis.set(itemKey(comment.id), comment);
-  await redis.zadd(indexKey(comment.articleId), { score: Date.parse(comment.createdAt), member: comment.id });
+  const created = await prisma.comment.create({
+    data: {
+      id: comment.id,
+      postId: comment.articleId,
+      userId: comment.authorId,
+      authorName: comment.authorName,
+      content: comment.body,
+      imageUrl: comment.imageUrl,
+      parentId: comment.parentId,
+    },
+  });
+  await invalidateCommentsCache(comment.articleId);
+  return toStored(created);
 }
 
-export async function deleteComment(comment: StoredComment) {
-  const redis = getRedis();
-  if (!redis) throw new Error("STORAGE_NOT_CONFIGURED");
-  await redis.zrem(indexKey(comment.articleId), comment.id);
-  await redis.del(itemKey(comment.id));
+/**
+ * Exclui somente se o registro pertencer ao userId informado (anti-IDOR).
+ * Retorna a imagem anexada quando apaga; null quando não apaga nada.
+ */
+export async function deleteCommentByOwner(id: string, userId: string) {
+  const existing = await prisma.comment.findUnique({
+    where: { id },
+    select: { postId: true, imageUrl: true },
+  });
+  if (!existing) return null;
+
+  const result = await prisma.comment.deleteMany({ where: { id, userId } });
+  if (result.count === 0) return null;
+
+  await invalidateCommentsCache(existing.postId);
+  return { imageUrl: existing.imageUrl };
 }
 
 export async function saveRating(articleId: string, userId: string, rating: number) {
   const redis = getRedis();
   if (!redis) throw new Error("STORAGE_NOT_CONFIGURED");
   await redis.hset(ratingKey(articleId), { [userId]: rating });
-}
-
-export async function enforceCommentRate(key: string, limit: number, seconds: number) {
-  const redis = getRedis();
-  if (!redis) throw new Error("STORAGE_NOT_CONFIGURED");
-  const count = await redis.incr(`pedronunes:comment-rate:v1:${key}`);
-  if (count === 1) await redis.expire(`pedronunes:comment-rate:v1:${key}`, seconds);
-  return count <= limit;
 }
