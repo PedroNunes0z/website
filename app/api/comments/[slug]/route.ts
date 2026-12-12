@@ -162,6 +162,11 @@ export async function POST(request: NextRequest, context: Context) {
   } catch (error) {
     console.error("[comments/post] falha ao salvar comentário", describeError(error));
     if (imageUrl) await del(imageUrl).catch(() => {});
+    // Sem banco configurado é erro de deploy, não do leitor: diga isso em vez
+    // de um "tente novamente" que nunca vai funcionar.
+    if (!process.env.DATABASE_URL) {
+      return NextResponse.json({ error: "Comentários estão indisponíveis: o banco não está configurado neste deploy." }, { status: 503 });
+    }
     return NextResponse.json({ error: "Não foi possível salvar o comentário agora. Tente novamente." }, { status: 503 });
   }
 
