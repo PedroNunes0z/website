@@ -4,7 +4,7 @@ import { LogIn, LogOut, Menu, X } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 
 const links = [
@@ -39,9 +39,19 @@ function UserBadge({ name, image, signingOut, onSignOut }: { name: string; image
 export function Header() {
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const pathname = usePathname();
   const { data, isPending, refetch } = authClient.useSession();
   const user = data?.user;
+
+  useEffect(() => {
+    // O fio de têmpera do header só acende depois do hero, quando o header
+    // passa a flutuar sobre conteúdo.
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   const signOut = async () => {
     setSigningOut(true);
@@ -56,7 +66,7 @@ export function Header() {
   const signInHref = `/auth/sign-in?redirectTo=${encodeURIComponent(pathname || "/")}`;
 
   return (
-    <header className="site-header">
+    <header className={scrolled ? "site-header is-scrolled" : "site-header"}>
       <div className="shell header-inner">
         <Link href="/" className="brand" aria-label="Pedro Nunes, página inicial">
           Pedro Nunes<span>.</span>

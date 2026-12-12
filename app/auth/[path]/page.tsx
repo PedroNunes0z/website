@@ -26,7 +26,7 @@ export default async function AuthPage({ params, searchParams }: AuthPageProps) 
     <main className="auth-layout">
       <div className="auth-eclipse" aria-hidden="true">
         <GradientASCII
-          colors={["#78350f", "#f59e0b", "#ffffff"]}
+          colors={["#a63f08", "#ff8d4f", "#a5d8ff"]}
           shape="eclipse"
           characters=" 01"
           cellSize={15}

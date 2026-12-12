@@ -1,6 +1,8 @@
 import GradientASCII from "@/components/GradientASCII";
 
-const EMBER_RAMP = ["#0e0d0c", "#26180e", "#8f451d", "#e8722e"];
+// Rampa de têmpera: a brasa entra escura, chega ao laranja do acento e termina
+// no azul claro. Acompanha os tokens do globals.css (--orange, --sky, --ice).
+const EMBER_RAMP = ["#0e0d0c", "#26180e", "#8f451d", "#e8722e", "#38bdf8", "#a5d8ff"];
 const MONO_STACK = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
 
 type AsciiShape = "horizon" | "pinch" | "rise" | "eclipse";
