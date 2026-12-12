@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Bold, Code2, ImagePlus, Italic, Link2, Lock, Reply, Send, Star, Trash2 } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
-import { authClient } from "@/lib/auth-client";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { Bold, Code2, ImagePlus, Italic, Link2, MessageSquare, Reply, Send, Star, Trash2 } from "lucide-react";
+import { AuthForm } from "@/components/auth-form";
+import { authClient } from "@/lib/auth-client";
 
 interface CommentView {
   id: string;
@@ -47,6 +47,7 @@ export function ArticleComments({ slug }: { slug: string }) {
   const [replyTo, setReplyTo] = useState<CommentView | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const { refetch: refetchSession } = authClient.useSession();
   const api = `/api/comments/${encodeURIComponent(slug)}`;
 
   const load = useCallback(async () => {
@@ -75,11 +76,30 @@ export function ArticleComments({ slug }: { slug: string }) {
     return () => { active = false; };
   }, [api]);
 
+  /** Login concluído aqui mesmo na página: o formulário vira o compositor. */
+  const onAuthenticated = async () => {
+    await refetchSession?.();
+    await load();
+    requestAnimationFrame(() => document.getElementById("comentarios-form")?.scrollIntoView({ block: "center" }));
+  };
+
+  /**
+   * Destino do OAuth: o mesmo artigo, ancorado na discussão. O `authClient`
+   * já lê `?redirectTo=` da página cujo OAuth começou, então basta o hash.
+   */
+  const commentsAnchor = "#comentarios";
+
   const logout = async () => {
     setBusy(true);
-    try { await authClient.signOut(); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível sair."); }
-    finally { setBusy(false); }
+    try {
+      await authClient.signOut();
+      await refetchSession?.();
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível sair.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -137,13 +157,13 @@ export function ArticleComments({ slug }: { slug: string }) {
   const roots = data.comments.filter((comment) => !comment.parentId);
   const orphanReplies = data.comments.filter((comment) => comment.parentId && !data.comments.some((parent) => parent.id === comment.parentId));
 
-  return <section className="comments-section shell" aria-labelledby="comments-heading">
+  return <section id="comentarios" className="comments-section shell" aria-labelledby="comments-heading">
     <div className="comments-heading"><div><span className="section-kicker">Comunidade / 01</span><h2 id="comments-heading">Discussão<span>.</span></h2><p>Compartilhe sua perspectiva. Comentários e imagens passam por moderação automática antes de aparecer.</p></div><div className="comments-rating"><Star size={20} aria-hidden="true" /><strong>{data.rating.count ? data.rating.average.toFixed(1).replace(".", ",") : "—"}</strong><span>{data.rating.count} {data.rating.count === 1 ? "avaliação" : "avaliações"}</span></div></div>
     {error && <p className="comments-error" role="alert">{error}</p>}
     {!data.user ? <div className="comments-auth">
-      <div className="comments-auth-intro"><h3>Entre para participar</h3><p>Crie uma conta ou acesse a sua para comentar. O e-mail não aparece publicamente.</p></div>
-      <Link className="comments-primary" href="/auth/sign-in">Entrar ou criar conta</Link>
-    </div> : <form className="comment-composer" onSubmit={submit}>
+      <div className="comments-auth-intro"><Lock size={18} aria-hidden="true" /><h3>Entre para participar</h3><p>Um clique com GitHub ou Google. Sem conta, sem comentário. O e-mail não aparece publicamente.</p></div>
+      <AuthForm compact redirectTo={commentsAnchor} onAuthenticated={() => void onAuthenticated()} />
+    </div> : <form id="comentarios-form" className="comment-composer" onSubmit={submit}>
       <div className="comment-composer-top"><div className="comment-avatar" aria-hidden="true">{data.user.name.slice(0, 1).toUpperCase()}</div><div><strong>{data.user.name}</strong><span>Comentando como leitor</span></div><button type="button" disabled={busy} onClick={() => void logout()}>Sair</button></div>
       {replyTo && <div className="comment-reply-target">Respondendo a {replyTo.authorName}<button type="button" onClick={() => setReplyTo(null)}>Cancelar</button></div>}
       <div className="comment-toolbar" aria-label="Formatação"><button type="button" title="Negrito" aria-label="Negrito" onClick={() => wrap("**")}><Bold size={16} /></button><button type="button" title="Itálico" aria-label="Itálico" onClick={() => wrap("*")}><Italic size={16} /></button><button type="button" title="Código" aria-label="Código" onClick={() => wrap("`")}><Code2 size={16} /></button><button type="button" title="Link" aria-label="Link" onClick={() => wrap("[", "](https://exemplo.com)")}><Link2 size={16} /></button><button type="button" title="Adicionar imagem" aria-label="Adicionar imagem" onClick={() => fileInput.current?.click()}><ImagePlus size={16} /></button></div>

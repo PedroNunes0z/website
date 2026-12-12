@@ -30,21 +30,29 @@ function toStored(comment: Comment): StoredComment {
   };
 }
 
+/**
+ * Redis é cache e ranking auxiliar, nunca fonte da verdade: qualquer falha
+ * do Upstash (token, cota, rede) é ignorada e o banco responde.
+ */
+async function safely<T>(label: string, run: () => Promise<T>): Promise<T | null> {
+  try {
+    return await run();
+  } catch (error) {
+    console.warn(`[comments] Redis indisponível em ${label}`, error instanceof Error ? error.name : error);
+    return null;
+  }
+}
+
 export async function invalidateCommentsCache(postId: string) {
-  await getRedis()?.del(commentsCacheKey(postId)).catch(() => undefined);
+  const redis = getRedis();
+  if (!redis) return;
+  await safely("invalidate", () => redis.del(commentsCacheKey(postId)));
 }
 
 export async function listComments(postId: string) {
   const redis = getReadRedis();
 
-  let comments: StoredComment[] | null = null;
-  if (redis) {
-    try {
-      comments = await redis.get<StoredComment[]>(commentsCacheKey(postId));
-    } catch {
-      comments = null;
-    }
-  }
+  let comments = redis ? await safely("cache", () => redis.get<StoredComment[]>(commentsCacheKey(postId))) : null;
 
   if (!comments) {
     const rows = await prisma.comment.findMany({
@@ -54,20 +62,14 @@ export async function listComments(postId: string) {
     });
     comments = rows.map(toStored);
     if (redis) {
-      await redis
-        .set(commentsCacheKey(postId), comments, { ex: COMMENTS_CACHE_TTL_SECONDS })
-        .catch(() => undefined);
+      const snapshot = comments;
+      await safely("cache-set", () =>
+        redis.set(commentsCacheKey(postId), snapshot, { ex: COMMENTS_CACHE_TTL_SECONDS }),
+      );
     }
   }
 
-  let ratings: Record<string, number> = {};
-  if (redis) {
-    try {
-      ratings = (await redis.hgetall<Record<string, number>>(ratingKey(postId))) ?? {};
-    } catch {
-      ratings = {};
-    }
-  }
+  const ratings = (redis ? await safely("ratings", () => redis.hgetall<Record<string, number>>(ratingKey(postId))) : null) ?? {};
   return { comments, ratings };
 }
 
@@ -110,8 +112,10 @@ export async function deleteCommentByOwner(id: string, userId: string) {
   return { imageUrl: existing.imageUrl };
 }
 
+/** Grava a nota do leitor; `false` quando o Redis não está configurado. */
 export async function saveRating(articleId: string, userId: string, rating: number) {
   const redis = getRedis();
-  if (!redis) throw new Error("STORAGE_NOT_CONFIGURED");
-  await redis.hset(ratingKey(articleId), { [userId]: rating });
+  if (!redis) return false;
+  const saved = await safely("rating-set", () => redis.hset(ratingKey(articleId), { [userId]: rating }));
+  return saved !== null;
 }

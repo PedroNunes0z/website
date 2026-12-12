@@ -1,9 +1,27 @@
-import "@neondatabase/auth/ui/css";
-import { AuthView } from "@neondatabase/auth/react/ui";
 import GradientASCII from "@/components/GradientASCII";
+import { AuthForm } from "@/components/auth-form";
+import { AuthCallback } from "@/components/auth-callback";
+import { isAuthPath, safeRedirectPath } from "@/lib/auth-links";
+import Link from "next/link";
+import { notFound } from "next/navigation";
 
-export default async function AuthPage({ params }: { params: Promise<{ path: string }> }) {
+type AuthPageProps = {
+  params: Promise<{ path: string }>;
+  searchParams: Promise<{ redirectTo?: string | string[] }>;
+};
+
+export const dynamic = "force-dynamic";
+
+export default async function AuthPage({ params, searchParams }: AuthPageProps) {
   const { path } = await params;
+  const { redirectTo } = await searchParams;
+  const feedback = Array.isArray(redirectTo) ? redirectTo[0] : redirectTo;
+
+  if (path === "callback") return <AuthCallback redirectTo={feedback ?? null} />;
+  if (!isAuthPath(path)) notFound();
+
+  const other = path === "sign-in" ? "sign-up" : "sign-in";
+
   return (
     <main className="auth-layout">
       <div className="auth-eclipse" aria-hidden="true">
@@ -30,10 +48,24 @@ export default async function AuthPage({ params }: { params: Promise<{ path: str
           intro
           lightMode={false}
         />
+        <div className="auth-eclipse-caption">
+          <span>Pedro Nunes</span>
+          <p>Um único login para comentar, avaliar e responder no blog.</p>
+        </div>
       </div>
       <div className="auth-form-side">
         <div className="auth-form-box">
-          <AuthView path={path} cardHeader={<></>} />
+          <Link href="/" className="auth-form-brand" aria-label="Pedro Nunes, página inicial">
+            Pedro Nunes<span>.</span>
+          </Link>
+          <AuthForm redirectTo={safeRedirectPath(feedback) ?? null} />
+          <p className="auth-form-foot">
+            <Link href={`/auth/${other}${feedback ? `?redirectTo=${encodeURIComponent(feedback)}` : ""}`}>
+              {path === "sign-in" ? "Ainda não tem conta? Criar agora" : "Já tem conta? Entrar"}
+            </Link>
+            <span>ou</span>
+            <Link href="/">Voltar ao site</Link>
+          </p>
         </div>
       </div>
     </main>

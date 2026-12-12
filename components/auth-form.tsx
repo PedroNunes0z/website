@@ -1,0 +1,177 @@
+"use client";
+
+import { GitHubIcon, GoogleIcon } from "@neondatabase/auth/react/ui";
+import { ArrowRight, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useState } from "react";
+import { safeRedirectPath } from "@/lib/auth-links";
+import { authClient } from "@/lib/auth-client";
+
+type Provider = "github" | "google";
+type Mode = "sign-in" | "sign-up";
+
+const COPY = {
+  "sign-in": {
+    action: "Entrar com e-mail",
+    busy: "Entrando...",
+    switchLabel: "Primeira vez aqui?",
+    switchAction: "Criar conta",
+  },
+  "sign-up": {
+    action: "Criar minha conta",
+    busy: "Criando conta...",
+    switchLabel: "Já tem conta?",
+    switchAction: "Entrar",
+  },
+} as const;
+
+function switchHref(mode: Mode, next: string) {
+  return `/auth/${mode}${next !== "/" ? `?redirectTo=${encodeURIComponent(next)}` : ""}`;
+}
+
+/** Destino só interno; o OAuth/link nunca levam para outro domínio. */
+function nextPath(redirectTo: string | null) {
+  return safeRedirectPath(redirectTo) ?? "/";
+}
+
+/**
+ * O Neon Auth (Better Auth) só aceita `callbackURL` absoluto: relativo vira
+ * `INVALID_CALLBACKURL` e o botão do provedor não faz nada.
+ */
+function absoluteUrl(path: string) {
+  // Só roda no clique (navegador), nunca durante o SSR.
+  return new URL(path, window.location.origin).toString();
+}
+
+function Providers({ next }: { next: string }) {
+  const [pending, setPending] = useState<Provider | null>(null);
+  const [error, setError] = useState("");
+
+  const connect = async (provider: Provider) => {
+    setPending(provider);
+    setError("");
+    try {
+      // O cliente redireciona para o provedor; `callbackURL` é para onde o
+      // Neon Auth devolve o leitor (a mesma página, já autenticada).
+      await authClient.signIn.social({ provider, callbackURL: absoluteUrl(next) });
+    } catch {
+      setError("Não foi possível abrir o provedor agora. Tente de novo em instantes.");
+      setPending(null);
+    }
+  };
+
+  return (
+    <div className="auth-form-providers">
+      <button type="button" className="auth-provider-button" disabled={pending !== null} onClick={() => void connect("github")}>
+        {pending === "github" ? <Loader2 className="spin" size={16} aria-hidden="true" /> : <GitHubIcon />} GitHub
+      </button>
+      <button type="button" className="auth-provider-button" disabled={pending !== null} onClick={() => void connect("google")}>
+        {pending === "google" ? <Loader2 className="spin" size={16} aria-hidden="true" /> : <GoogleIcon />} Google
+      </button>
+      {error && <p className="auth-form-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function Credentials({ mode, setMode, next, onAuthenticated }: { mode: Mode; setMode: (mode: Mode) => void; next: string; onAuthenticated?: () => void }) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      const credentials = { email, password };
+      const result =
+        mode === "sign-in"
+          ? await authClient.signIn.email({ ...credentials, rememberMe: true })
+          : await authClient.signUp.email({ ...credentials, name: name.trim() });
+      if (result?.error) throw new Error(result.error.message || "Revise os dados e tente de novo.");
+      onAuthenticated?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível agora. Tente em instantes.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <form className="auth-form-credentials" onSubmit={submit}>
+      <div className="auth-form-tabs" role="tablist" aria-label="Entrar ou criar conta">
+        {(["sign-in", "sign-up"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={mode === value}
+            className={mode === value ? "active" : undefined}
+            onClick={() => { setMode(value); setError(""); }}
+          >
+            {value === "sign-in" ? "Entrar" : "Criar conta"}
+          </button>
+        ))}
+      </div>
+      <div className="auth-form-fields">
+        {mode === "sign-up" && (
+          <label>
+            <span>Nome</span>
+            <input autoComplete="name" maxLength={64} placeholder="Como quer ser chamado" value={name} onChange={(event) => setName(event.target.value)} required />
+          </label>
+        )}
+        <label>
+          <span>E-mail</span>
+          <input type="email" autoComplete="email" placeholder="voce@email.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
+        </label>
+        <label>
+          <span>Senha</span>
+          <input type="password" autoComplete={mode === "sign-in" ? "current-password" : "new-password"} minLength={8} placeholder="Mínimo de 8 caracteres" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        </label>
+      </div>
+      {error && <p className="auth-form-error" role="alert">{error}</p>}
+      <button className="auth-form-primary" type="submit" disabled={pending || (mode === "sign-up" && name.trim().length < 2)}>
+        {pending ? <Loader2 className="spin" size={16} aria-hidden="true" /> : <ArrowRight size={16} aria-hidden="true" />}
+        {pending ? COPY[mode].busy : COPY[mode].action}
+      </button>
+      <p className="auth-form-switch">
+        <span>{COPY[mode].switchLabel}</span>
+        <Link href={switchHref(mode === "sign-in" ? "sign-up" : "sign-in", next)}>{COPY[mode].switchAction}</Link>
+      </p>
+    </form>
+  );
+}
+
+interface AuthFormProps {
+  /** `?redirectTo=` da página; ignorado se não for caminho interno. */
+  redirectTo: string | null;
+  /** Na página do artigo o login acontece sem sair dali. */
+  onAuthenticated?: () => void;
+  compact?: boolean;
+}
+
+export function AuthForm({ redirectTo, onAuthenticated, compact = false }: AuthFormProps) {
+  const [mode, setMode] = useState<Mode>("sign-in");
+  const next = nextPath(redirectTo);
+  const handleAuthenticated = useCallback(() => onAuthenticated?.(), [onAuthenticated]);
+
+  return (
+    <div className={compact ? "auth-form auth-form-compact" : "auth-form"}>
+      {!compact && (
+        <>
+          <p className="auth-form-overline">{mode === "sign-in" ? "Bem-vindo de volta" : "Reserve seu nome"}</p>
+          <h1 className="auth-form-title">
+            {mode === "sign-in" ? "Entrar" : "Criar conta"}
+            <span>.</span>
+          </h1>
+          <p className="auth-form-note">Login libera comentários, respostas e avaliações. Seu e-mail não aparece publicamente.</p>
+        </>
+      )}
+      <Providers next={next} />
+      <p className="auth-form-split"><span>ou com e-mail</span></p>
+      <Credentials mode={mode} setMode={setMode} next={next} onAuthenticated={handleAuthenticated} />
+    </div>
+  );
+}

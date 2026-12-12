@@ -1,8 +1,11 @@
 "use client";
 
-import { Menu, X } from "lucide-react";
+import { LogIn, LogOut, Menu, X } from "lucide-react";
 import Link from "next/link";
+import Image from "next/image";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { authClient } from "@/lib/auth-client";
 
 const links = [
   { href: "/#skills", label: "Skills" },
@@ -12,8 +15,45 @@ const links = [
   { href: "/games", label: "Games" },
 ];
 
+function firstName(name: string) {
+  return name.trim().split(/\s+/)[0] ?? name;
+}
+
+function UserBadge({ name, image, signingOut, onSignOut }: { name: string; image?: string | null; signingOut: boolean; onSignOut: () => void }) {
+  return (
+    <div className="user-badge">
+      <span className="user-badge-avatar" aria-hidden="true">
+        {image ? <Image src={image} alt="" width={28} height={28} /> : name.slice(0, 1).toUpperCase()}
+      </span>
+      <span className="user-badge-name">
+        <small>Logado</small>
+        <strong>{firstName(name)}</strong>
+      </span>
+      <button className="user-badge-out" type="button" onClick={onSignOut} disabled={signingOut} title="Sair da conta" aria-label="Sair da conta">
+        {signingOut ? <span className="user-badge-dot" /> : <LogOut size={14} aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
 export function Header() {
   const [open, setOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const pathname = usePathname();
+  const { data, isPending, refetch } = authClient.useSession();
+  const user = data?.user;
+
+  const signOut = async () => {
+    setSigningOut(true);
+    try {
+      await authClient.signOut();
+      await refetch?.();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const signInHref = `/auth/sign-in?redirectTo=${encodeURIComponent(pathname || "/")}`;
 
   return (
     <header className="site-header">
@@ -42,6 +82,17 @@ export function Header() {
           <a className="nav-cta" href="mailto:contato.pedronunes.dev@gmail.com">
             Vamos conversar
           </a>
+          <div className="nav-account">
+            {isPending ? (
+              <span className="nav-account-loading" aria-hidden="true" />
+            ) : user ? (
+              <UserBadge name={user.name || "Leitor"} image={user.image} signingOut={signingOut} onSignOut={() => void signOut()} />
+            ) : (
+              <Link className="nav-signin" href={signInHref} onClick={() => setOpen(false)}>
+                <LogIn size={14} aria-hidden="true" /> Entrar
+              </Link>
+            )}
+          </div>
         </nav>
       </div>
     </header>

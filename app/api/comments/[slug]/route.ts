@@ -12,6 +12,13 @@ import { isAdminSession } from "@/lib/auth";
 
 interface Context { params: Promise<{ slug: string }> }
 
+/** Banco e auth exigem Node (Prisma); nunca Edge. */
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Instância fria + Neon acordando + moderação podem passar dos 10s padrão. */
+export const maxDuration = 30;
+
 const redis = getRedis();
 const commentLimiter = redis
   ? new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(3, "60 s"), prefix: "comments:post" })
@@ -83,67 +90,108 @@ export async function POST(request: NextRequest, context: Context) {
   if (!article) return NextResponse.json({ error: "Artigo não encontrado." }, { status: 404 });
 
   if (commentLimiter) {
-    const byUser = await commentLimiter.limit(`user:${user.id}`);
-    const byIp = byUser.success
-      ? await commentLimiter.limit(`ip:${getClientAddress(request)}`)
-      : byUser;
-    if (!byUser.success || !byIp.success) {
-      return NextResponse.json({ error: "Limite de 3 comentários por minuto. Tente novamente em instantes." }, { status: 429 });
+    try {
+      const byUser = await commentLimiter.limit(`user:${user.id}`);
+      const byIp = byUser.success
+        ? await commentLimiter.limit(`ip:${getClientAddress(request)}`)
+        : byUser;
+      if (!byUser.success || !byIp.success) {
+        return NextResponse.json({ error: "Limite de 3 comentários por minuto. Tente novamente em instantes." }, { status: 429 });
+      }
+    } catch (error) {
+      // Rate limit é proteção, não requisito: Upstash fora não pode virar 500
+      // nem impedir alguém de comentar.
+      console.warn("[comments/post] rate limit indisponível", describeError(error));
     }
+  }
+
+  const ratingRaw = String(form.get("rating") ?? "");
+  const parsed = createCommentSchema.safeParse({
+    content: String(form.get("body") ?? ""),
+    parentId: String(form.get("parentId") ?? "").trim() || undefined,
+    rating: ratingRaw === "" ? undefined : Number(ratingRaw),
+  });
+  if (!parsed.success) {
+    const onContent = parsed.error.issues[0]?.path[0] === "content";
+    return NextResponse.json(
+      { error: onContent ? "Escreva entre 2 e 2.000 caracteres." : "Dados inválidos." },
+      { status: 400 },
+    );
+  }
+  const { content: body, parentId, rating } = parsed.data;
+  const image = form.get("image");
+
+  if (parentId) {
+    const parent = await getComment(parentId).catch(() => null);
+    if (!parent || parent.articleId !== article.id || parent.parentId) return NextResponse.json({ error: "Resposta inválida." }, { status: 400 });
   }
 
   try {
-    const ratingRaw = String(form.get("rating") ?? "");
-    const parsed = createCommentSchema.safeParse({
-      content: String(form.get("body") ?? ""),
-      parentId: String(form.get("parentId") ?? "").trim() || undefined,
-      rating: ratingRaw === "" ? undefined : Number(ratingRaw),
-    });
-    if (!parsed.success) {
-      const onContent = parsed.error.issues[0]?.path[0] === "content";
-      return NextResponse.json(
-        { error: onContent ? "Escreva entre 2 e 2.000 caracteres." : "Dados inválidos." },
-        { status: 400 },
-      );
-    }
-    const { content: body, parentId, rating } = parsed.data;
-    const image = form.get("image");
-
-    if (parentId) {
-      const parent = await getComment(parentId);
-      if (!parent || parent.articleId !== article.id || parent.parentId) return NextResponse.json({ error: "Resposta inválida." }, { status: 400 });
-    }
     await moderateCommentText(`${displayName(user)}\n${body}`);
-    let imageUrl: string | null = null;
-    if (image instanceof File && image.size > 0) {
-      if (!process.env.BLOB_READ_WRITE_TOKEN) return NextResponse.json({ error: "Upload de imagens indisponível no momento." }, { status: 503 });
+  } catch (error) {
+    return moderationResponse(error);
+  }
+
+  let imageUrl: string | null = null;
+  if (image instanceof File && image.size > 0) {
+    if (!process.env.BLOB_READ_WRITE_TOKEN) return NextResponse.json({ error: "Upload de imagens indisponível no momento." }, { status: 503 });
+    try {
       await moderateCommentImage(image);
+    } catch (error) {
+      if (error instanceof CommentModerationError) return moderationResponse(error);
+      console.error("[comments/post] falha na moderação da imagem", describeError(error));
+      return NextResponse.json({ error: "Não foi possível validar a imagem. Tente novamente." }, { status: 503 });
+    }
+    try {
       const ext = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
       const blob = await put(`comments/${article.id}/${crypto.randomUUID()}.${ext}`, image, { access: "public" });
       imageUrl = blob.url;
-    }
-    const comment: StoredComment = {
-      id: crypto.randomUUID(), articleId: article.id, authorId: user.id, authorName: displayName(user),
-      body, imageUrl, parentId: parentId ?? null, createdAt: new Date().toISOString(),
-    };
-    try {
-      await saveComment(comment);
-      if (rating !== undefined && !parentId) await saveRating(article.id, user.id, rating);
     } catch (error) {
-      await deleteCommentByOwner(comment.id, user.id).catch(() => null);
-      if (imageUrl) await del(imageUrl).catch(() => {});
-      throw error;
+      console.error("[comments/post] falha no upload da imagem", describeError(error));
+      return NextResponse.json({ error: "Não foi possível enviar a imagem. Tente sem ela." }, { status: 503 });
     }
-    return NextResponse.json({ ok: true }, { status: 201 });
-  } catch (error) {
-    if (error instanceof CommentModerationError) {
-      return NextResponse.json({ error: error.message }, { status: error.kind === "unavailable" ? 503 : 400 });
-    }
-    console.error("[comments/post] Comment submission failed", {
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
-    return NextResponse.json({ error: "Não foi possível enviar o comentário. Tente novamente." }, { status: 500 });
   }
+
+  const comment: StoredComment = {
+    id: crypto.randomUUID(), articleId: article.id, authorId: user.id, authorName: displayName(user),
+    body, imageUrl, parentId: parentId ?? null, createdAt: new Date().toISOString(),
+  };
+
+  try {
+    await saveComment(comment);
+  } catch (error) {
+    console.error("[comments/post] falha ao salvar comentário", describeError(error));
+    if (imageUrl) await del(imageUrl).catch(() => {});
+    return NextResponse.json({ error: "Não foi possível salvar o comentário agora. Tente novamente." }, { status: 503 });
+  }
+
+  if (rating !== undefined && !parentId) {
+    // A nota é um extra: se o Redis falhar, o comentário publicado continua válido.
+    try {
+      await saveRating(article.id, user.id, rating);
+    } catch (error) {
+      console.warn("[comments/post] nota não registrada", describeError(error));
+    }
+  }
+
+  return NextResponse.json({ ok: true }, { status: 201 });
+}
+
+function describeError(error: unknown) {
+  if (error instanceof Error) {
+    return { name: error.name, message: error.message, code: (error as { code?: string }).code };
+  }
+  return { name: "UnknownError" };
+}
+
+function moderationResponse(error: unknown) {
+  if (error instanceof CommentModerationError) {
+    return NextResponse.json({ error: error.message }, { status: error.kind === "unavailable" ? 503 : 400 });
+  }
+  // Falha de rede/timeout na moderação não é "conteúdo rejeitado": retorne 503
+  // para o leitor saber que pode tentar de novo.
+  console.error("[comments/post] moderação indisponível", describeError(error));
+  return NextResponse.json({ error: "A moderação está indisponível agora. Tente novamente em instantes." }, { status: 503 });
 }
 
 export async function DELETE(request: NextRequest, context: Context) {

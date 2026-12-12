@@ -86,9 +86,21 @@ export async function moderateCommentText(text: string) {
   mlForm.append("models", "general");
   mlForm.append("mode", "ml");
 
-  const results = await Promise.all([check(TEXT_URL, ruleForm, 10_000), check(TEXT_URL, mlForm, 10_000)]);
-  if (results.some(isUnsafeText)) {
+  // allSettled: uma chamada lenta/instável não derruba a outra. A regra
+  // pública ("rejeitado") vence; sem veredito algum, segue como indisponível.
+  const [ruleResult, mlResult] = await Promise.allSettled([check(TEXT_URL, ruleForm, 8_000), check(TEXT_URL, mlForm, 8_000)]);
+  const failures: unknown[] = [];
+  let rejected = false;
+  for (const settled of [ruleResult, mlResult]) {
+    if (settled.status === "rejected") failures.push(settled.reason);
+    else if (isUnsafeText(settled.value)) rejected = true;
+  }
+  if (rejected) {
     throw new CommentModerationError("rejected", "O texto não atende às regras de segurança da comunidade.");
+  }
+  if (failures.length === 2) {
+    console.error("[comments/moderation] nenhum verificador de texto respondeu", failures.map((error) => (error instanceof Error ? error.name : "UnknownError")));
+    throw unavailable();
   }
 }
 
