@@ -41,6 +41,8 @@ export interface GameActor {
   elasticBoost: number;
   /** Tempo parado perto da bola lenta: dispara a manobra anti-trava. */
   stall: number;
+  /** Janela em que um chute solto um pouco longe ainda pega a bola (s). */
+  kickWindow: number;
   /** Clarão pós-chute (s): clareia o personagem e a bola. */
   flash: number;
   /** Tempo até a próxima decisão da IA (s). */
@@ -142,6 +144,14 @@ const PHYSICS = {
   wallRestitution: 0.68,
   postRestitution: 0.74,
 };
+/**
+ * Retenção de segurança do chute: soltar no clique/Espaço guarda o toque por
+ * 170ms. Se a bola estiver no alcance, ele sai na hora; se o adversário
+ * estiver roubando, sai no primeiro instante em que ela reentrar no alcance
+ * (mesma ideia do kickBuffer do arquivo de referência). O toque continua
+ * disparando só uma vez por chute.
+ */
+const KICK_BUFFER = 0.17;
 const POST_RADIUS = 8;
 const FIELD_RESTITUTION = PHYSICS.wallRestitution;
 const NET_RESTITUTION = 0.16;
@@ -370,7 +380,7 @@ function actor(
     facingX, facingY: 0, aimX: position.x + facingX * 180,
     aimY: position.y, charge: 0,
     elasticBoost: 0,
-    stall: 0, flash: 0,
+    stall: 0, flash: 0, kickWindow: 0,
     think: 0,
     intentX: position.x,
     intentY: position.y,
@@ -797,8 +807,14 @@ export function botShotPower(player: GameActor, state: GameSnapshot) {
 }
 
 /**
- * Direção permitida do chute: só encostado na bola, e o cursor é limitado
- * a um cone de 45° em volta da zona de contato (jogador → bola).
+ * Direção do chute. O toque sai pela zona de contato (jogador → bola), que é
+ * o que a física permite: empurrar a bola "para o outro lado" do corpo exigiria
+ * atravessá-la. O cursor/mira só escolhe o LADO do corpo em que se toca
+ * (adversário à vista por trás, por exemplo) — nunca recusa o chute.
+ *
+ * Antes o ângulo do cursor era aprovado/recusado num cone de 45° em volta da
+ * bola: quem chutava olhando para o gol, com a bola ao lado ou atrás do corpo,
+ * simplesmente não chutava — o "só funciona em um ângulo".
  */
 export function resolveKickDirection(
   player: Pick<GameActor, "x" | "y">,
@@ -808,17 +824,29 @@ export function resolveKickDirection(
 ) {
   const toBallX = ball.x - player.x;
   const toBallY = ball.y - player.y;
-  const ballDistanceSq = toBallX * toBallX + toBallY * toBallY;
-  const dx = aimX - player.x;
-  const dy = aimY - player.y;
-  const aimDistanceSq = dx * dx + dy * dy;
-  if (ballDistanceSq < 1 || aimDistanceSq < 1) return null;
-  const ballAngle = Math.atan2(toBallY, toBallX);
-  const aimAngle = Math.atan2(dy, dx);
-  const difference = Math.atan2(Math.sin(aimAngle - ballAngle), Math.cos(aimAngle - ballAngle));
-  if (Math.abs(difference) >= Math.PI / 2) return null;
-  const angle = ballAngle + clamp(difference, -Math.PI / 4, Math.PI / 4);
-  return { x: Math.cos(angle), y: Math.sin(angle) };
+  let dx = toBallX;
+  let dy = toBallY;
+  let dist = Math.hypot(dx, dy);
+  if (dist < 0.001) {
+    // Bola no centro do corpo: usa a mira do cursor como contato.
+    dx = aimX - player.x;
+    dy = aimY - player.y;
+    dist = Math.hypot(dx, dy);
+    if (dist < 0.001) return null;
+  }
+  const contactX = dx / dist;
+  const contactY = dy / dist;
+  const aimDx = aimX - player.x;
+  const aimDy = aimY - player.y;
+  if (aimDx * aimDx + aimDy * aimDy < 1) return { x: contactX, y: contactY };
+  // Mira do outro lado do corpo (ângulo > 90°): chuta pelo lado oposto da
+  // zona de contato, aproximando a direção pedida.
+  const aimLen = Math.hypot(aimDx, aimDy);
+  const aimX0 = aimDx / aimLen;
+  const aimY0 = aimDy / aimLen;
+  if (aimX0 * contactX + aimY0 * contactY >= 0) return { x: contactX, y: contactY };
+  const side = aimX0 * contactY - aimY0 * contactX >= 0 ? -1 : 1;
+  return { x: contactY * side, y: -contactX * side };
 }
 
 function kickReach() {
@@ -833,7 +861,17 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   let dy = ball.y - player.y;
   let dist = Math.hypot(dx, dy);
   const reach = kickReach();
-  if (dist > reach + 2) return;
+  if (dist > reach + 2) {
+    // Corpo no caminho: devolve a bola do adversário antes de tentar de novo.
+    const blocker = state.players.find((other) => {
+      if (other.id === player.id || other.team === player.team) return false;
+      const own = Math.hypot(other.x - player.x, other.y - player.y);
+      const toBall = Math.hypot(ball.x - other.x, ball.y - other.y);
+      return toBall < reach && toBall < own;
+    });
+    if (blocker) player.kickWindow = Math.max(player.kickWindow, KICK_BUFFER * 2);
+    return;
+  }
   if (dist < 0.001) {
     dx = player.facingX || 1;
     dy = player.facingY || 0;
@@ -841,17 +879,18 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   }
   const nx = dx / dist;
   const ny = dy / dist;
+  // Contato: o mais curto entre jogador → bola e o lado escolhido pela mira.
   const direction = resolveKickDirection(player, ball, input.aimX, input.aimY);
-  if (!direction) return;
-  // A mira é limitada ao cone de contato; o chute sai pela zona de contato.
+  const cx = direction?.x ?? nx;
+  const cy = direction?.y ?? ny;
   const shotSpeed = PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * clamp(input.power, 0, 1);
-  const tangentSpeed = (ball.vx - player.vx) * -ny + (ball.vy - player.vy) * nx;
+  const tangentSpeed = (ball.vx - player.vx) * -cy + (ball.vy - player.vy) * cx;
   const kickerVx = player.vx;
   const kickerVy = player.vy;
   const oldBallVx = ball.vx;
   const oldBallVy = ball.vy;
-  const desiredX = nx * shotSpeed + kickerVx * 0.2 - ny * tangentSpeed * 0.08;
-  const desiredY = ny * shotSpeed + kickerVy * 0.2 + nx * tangentSpeed * 0.08;
+  const desiredX = cx * shotSpeed + kickerVx * 0.2 - cy * tangentSpeed * 0.08;
+  const desiredY = cy * shotSpeed + kickerVy * 0.2 + cx * tangentSpeed * 0.08;
   ball.vx = desiredX;
   ball.vy = desiredY;
   limitVelocity(ball, PHYSICS.ballMaxSpeed);
@@ -859,9 +898,10 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   const recoil = 0.32 * PHYSICS.ballMass / PHYSICS.playerMass;
   player.vx -= (ball.vx - oldBallVx) * recoil;
   player.vy -= (ball.vy - oldBallVy) * recoil;
-  const side = (kickerVx * -ny + kickerVy * nx) / 180;
+  const side = (kickerVx * -cy + kickerVy * cx) / 180;
   ball.spin = clamp(side * 9 + tangentSpeed * 0.008, -14, 14);
   player.cooldown = 0.12;
+  player.kickWindow = 0;
   // Chute na força máxima acende um clarão forte (dispara arco/partículas).
   player.flash = input.power >= 0.99 ? 0.5 : 0.18;
   ball.flash = 0.18;
@@ -1331,7 +1371,14 @@ function simulateStep(
           player.strikeIntent = 0;
         }
       } else if (input.kickSeq > (lastKicks[player.id] ?? 0)) {
+        // Um toque por chute: registra a intenção e deixa a janela tentar.
         lastKicks[player.id] = input.kickSeq;
+        player.kickWindow = KICK_BUFFER;
+      }
+      if (!player.bot && player.kickWindow > 0) {
+        // Janela: sai agora se estiver no alcance; senão, no primeiro passo em
+        // que a bola voltar ao alcance (roubada, desvio, tabela).
+        player.kickWindow = Math.max(0, player.kickWindow - sub);
         kick(state, player, input);
       }
     }

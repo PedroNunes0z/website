@@ -248,9 +248,11 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       inputRef.current.aimX = pointerAimRef.current.x;
       inputRef.current.aimY = pointerAimRef.current.y;
     } else {
-      // Sem mouse: mira o gol adversário; o cone do motor ajusta o ângulo.
+      // Sem mouse: mira o gol adversário; o motor ajusta o ângulo.
+      // Sem componente vertical: mandar `ball.y` aqui virava o cursor para
+      // cima/baixo e o chute saía torto em parte da tela.
       inputRef.current.aimX = me.x + (me.team === "blue" ? 1 : -1) * 1000;
-      inputRef.current.aimY = snapshot.ball.y * 0.35;
+      inputRef.current.aimY = 0;
     }
     const heldFull = (performance.now() - chargeStartedAtRef.current) / 750 >= 1;
     if (heldFull && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {

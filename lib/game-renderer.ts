@@ -93,7 +93,9 @@ export class GameRenderer {
     const pattern = el("pattern", { id: "g-net", width: 9, height: 9, patternUnits: "userSpaceOnUse" }, defs);
     el("path", { d: "M9 0H0V9", fill: "none", stroke: "rgba(255,255,255,0.38)", "stroke-width": 1 }, pattern);
     const flagClip = el("clipPath", { id: "g-flagclip" }, defs);
-    el("circle", { cx: 0, cy: 0, r: FLAG_R }, flagClip);
+    // Recorte no disco do jogador: a bandeira cobre até a borda, sem
+    // sobrar espaço vazio em volta do "corpo".
+    el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS }, flagClip);
     const ballClip = el("clipPath", { id: "g-ballclip" }, defs);
     el("circle", { cx: 0, cy: 0, r: BALL_RADIUS }, ballClip);
 
@@ -260,8 +262,13 @@ export class GameRenderer {
 
   private createPlayer(player: GameActor, flagKey: string): PlayerEls {
     const g = el("g", {}, this.playersG);
-    const body = el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS, fill: TEAM_COLOR[player.team] }, g);
-    const fallback = el("circle", { cx: 0, cy: 0, r: FLAG_R, fill: TEAM_SOFT[player.team] }, g);
+    // A bandeira preenche o disco inteiro do jogador: nenhum anel vazio em
+    // volta. As cores do time aparecem só no flash e no arco de carga.
+    const body = el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS, fill: "none" }, g);
+    const fallback = el("circle", {
+      cx: 0, cy: 0, r: FLAG_R, fill: TEAM_SOFT[player.team],
+      stroke: TEAM_COLOR[player.team], "stroke-width": 1.5,
+    }, g);
     const flag = el("image", {
       x: -FLAG_R, y: -FLAG_R, width: FLAG_R * 2, height: FLAG_R * 2,
       preserveAspectRatio: "xMidYMid slice", "clip-path": "url(#g-flagclip)",
@@ -294,7 +301,7 @@ export class GameRenderer {
       }
       if (els.team !== player.team) {
         els.team = player.team;
-        els.body.setAttribute("fill", TEAM_COLOR[player.team]);
+        els.fallback.setAttribute("stroke", TEAM_COLOR[player.team]);
         els.fallback.setAttribute("fill", TEAM_SOFT[player.team]);
       }
       if (els.flagKey !== flagKey) {
