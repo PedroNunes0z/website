@@ -62,18 +62,17 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
     <>
       <Header />
       <main className="article-page">
-        {/* Gradiente ASCII suave no fundo do topo do artigo para dar textura sem disputar leitura. */}
+        {/* Gradiente ASCII com opacidade reduzida no topo do artigo. */}
         <div className="article-bg" aria-hidden="true">
           <AsciiField
-            muted
             shape="rise"
-            cellSize={14}
-            scale={1.35}
-            density={0.75}
-            glyphOpacity={0.28}
-            speed={0.45}
-            flow={0.4}
-            scrambleRadius={0.14}
+            cellSize={13}
+            scale={1.5}
+            density={0.9}
+            glyphOpacity={0.5}
+            speed={0.6}
+            flow={0.5}
+            scrambleRadius={0.18}
             clickEffect="wave"
           />
         </div>
