@@ -40,13 +40,10 @@ export function AsciiBackToTop() {
       aria-hidden={!visible}
     >
       <pre className="ascii-top-art" aria-hidden="true">
-        <span className="ascii-top-tip">  ^  </span>
+        <span className="ascii-top-tip">/&#92;</span>
         {"\n"}
-        <span className="ascii-top-wing"> /|\ </span>
-        {"\n"}
-        <span className="ascii-top-stem">  |  </span>
+        <span className="ascii-top-stem">||</span>
       </pre>
-      <span className="ascii-top-label">[TOPO]</span>
     </button>
   );
 }

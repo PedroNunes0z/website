@@ -103,16 +103,7 @@ export function AsciiLoader({
       aria-busy={visible}
       aria-hidden={!visible}
     >
-      <div className="ascii-loader-card">
-        <div className="ascii-loader-head">
-          <span className="ascii-loader-brand">
-            PN<span>.</span>
-          </span>
-          <span className="ascii-loader-tag">
-            <i>{spinner}</i> {label}
-          </span>
-        </div>
-
+      <div className="ascii-loader-inner">
         <pre className="ascii-loader-grid" aria-hidden="true">
           {grid.map((row, y) => (
             <div key={y} className="ascii-loader-row">
@@ -130,6 +121,10 @@ export function AsciiLoader({
           <span className="ascii-loader-track">{bar}</span>
           <span className="ascii-loader-bracket">]</span>
         </div>
+
+        <span className="ascii-loader-tag">
+          <i>{spinner}</i> {label}
+        </span>
       </div>
     </div>
   );
