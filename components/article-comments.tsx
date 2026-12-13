@@ -4,6 +4,7 @@ import { Bold, Code2, ImagePlus, Italic, Link2, Lock, Reply, Send, Star, Trash2 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import { AsciiLoader } from "@/components/ascii-loader";
 import { AuthForm } from "@/components/auth-form";
 import { authClient } from "@/lib/auth-client";
 
@@ -174,6 +175,6 @@ export function ArticleComments({ slug }: { slug: string }) {
       <div className="comment-composer-bottom"><div>{!replyTo && <div className="comment-stars" aria-label="Avalie o artigo de 1 a 5 estrelas"><span>Sua nota</span>{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} aria-pressed={rating === value} onClick={() => setRating(value)}><Star size={17} fill={value <= rating ? "currentColor" : "none"} /></button>)}</div>}<small>Até 3 comentários por minuto / imagem de até 2 MB</small></div><button className="comments-primary" disabled={busy || body.trim().length < 2} type="submit"><Send size={16} /> {busy ? "Verificando..." : "Publicar"}</button></div>
     </form>}
     <div className="comments-list-head"><h3>Comentários</h3><span>{data.comments.length.toString().padStart(2, "0")}</span></div>
-    {loading ? <p className="comments-empty">Carregando discussão...</p> : roots.length === 0 && orphanReplies.length === 0 ? <p className="comments-empty">Ainda não há comentários. Inicie a conversa.</p> : <div className="comments-list">{roots.map((comment) => <div key={comment.id}>{renderComment(comment)}{data.comments.filter((reply) => reply.parentId === comment.id).map((reply) => renderComment(reply, true))}</div>)}{orphanReplies.map((comment) => renderComment(comment, true))}</div>}
+    {loading ? <AsciiLoader inline label="Carregando discussão" /> : roots.length === 0 && orphanReplies.length === 0 ? <p className="comments-empty">Ainda não há comentários. Inicie a conversa.</p> : <div className="comments-list">{roots.map((comment) => <div key={comment.id}>{renderComment(comment)}{data.comments.filter((reply) => reply.parentId === comment.id).map((reply) => renderComment(reply, true))}</div>)}{orphanReplies.map((comment) => renderComment(comment, true))}</div>}
   </section>;
 }
