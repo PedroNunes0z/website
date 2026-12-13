@@ -43,14 +43,19 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
     return NextResponse.json({ error: "Ação inválida." }, { status: 400 });
   } catch (error) {
-    if (error instanceof Error && error.message === "STORAGE_NOT_CONFIGURED") {
-      return NextResponse.json({ error: "As salas online precisam de Redis configurado." }, { status: 503 });
+    const code = error instanceof Error ? error.message : "UNKNOWN";
+    if (code === "STORAGE_NOT_CONFIGURED") {
+      console.error(`[API:Room] room=${id} STORAGE_NOT_CONFIGURED`);
+      return NextResponse.json({ error: "As salas online precisam de Redis configurado.", code }, { status: 503 });
     }
-    if (error instanceof Error && error.message === "NOT_FOUND") return NextResponse.json({ error: "A sala expirou ou não existe." }, { status: 404 });
-    if (error instanceof Error && error.message === "FULL") return NextResponse.json({ error: "A sala está cheia." }, { status: 409 });
-    if (error instanceof Error && error.message === "NEED_TEAMS") return NextResponse.json({ error: "É preciso ter ao menos um jogador em cada equipe." }, { status: 409 });
-    if (error instanceof Error && error.message === "NOT_OWNER") return NextResponse.json({ error: "Apenas o dono pode iniciar ou encerrar a sala." }, { status: 403 });
-    console.error("Game room update failed:", error);
-    return NextResponse.json({ error: "Não foi possível atualizar a sala." }, { status: 500 });
+    if (code === "NOT_FOUND") {
+      console.warn(`[API:Room] room=${id} NOT_FOUND`);
+      return NextResponse.json({ error: "A sala expirou ou não existe.", code }, { status: 404 });
+    }
+    if (code === "FULL") return NextResponse.json({ error: "A sala está cheia.", code }, { status: 409 });
+    if (code === "NEED_TEAMS") return NextResponse.json({ error: "É preciso ter ao menos um jogador em cada equipe.", code }, { status: 409 });
+    if (code === "NOT_OWNER") return NextResponse.json({ error: "Apenas o dono pode iniciar ou encerrar a sala.", code }, { status: 403 });
+    console.error(`[API:Room] room=${id} unexpected error:`, error);
+    return NextResponse.json({ error: "Não foi possível atualizar a sala.", code: "INTERNAL_ERROR" }, { status: 500 });
   }
 }

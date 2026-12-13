@@ -1,9 +1,43 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Copy, Maximize2, Minimize2, Pause, Play, RefreshCcw, Users, Volume2, VolumeX } from "lucide-react";
+import {
+  Activity,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RefreshCcw,
+  Settings,
+  Swords,
+  Users,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { applyGoal, createBotGame, createOnlineGame, goalMouth, pickTeamFlags, reconcileAuthoritativeState, resetPositions, stepGame, TARGET_SCORE, updateOnlineRoster, type BotCounts, type BotDifficulty, type GameActor, type GameInput, type GameObject, type GameSnapshot } from "@/lib/game-engine";
+import {
+  applyGoal,
+  createBotGame,
+  createOnlineGame,
+  goalMouth,
+  pickTeamFlags,
+  reconcileAuthoritativeState,
+  resetPositions,
+  stepGame,
+  TARGET_SCORE,
+  updateOnlineRoster,
+  type BotCounts,
+  type BotDifficulty,
+  type GameActor,
+  type GameInput,
+  type GameObject,
+  type GameSnapshot,
+} from "@/lib/game-engine";
 import type { GameId, GameRoom, GameTeam } from "@/lib/games";
 import { gameAudio } from "@/lib/game-audio";
 import { GameRenderer } from "@/lib/game-renderer";
@@ -11,21 +45,59 @@ import { SpacetimeRoomTransport } from "@/lib/spacetime-room";
 import { TouchControls, type TouchState } from "@/components/touch-controls";
 import { CountdownOverlay, useCountdown } from "@/components/countdown-overlay";
 
-const transportText = (udp: boolean) => (!udp ? "HTTP (sondagem)" : "UDP ativo");
+const transportText = (wsLive: boolean) => (wsLive ? "Tempo real (WS)" : "HTTP (fallback)");
 
 /** Nomes de exibição: verde contra amarela no FutBR. */
 const teamName = (team: GameTeam) => (team === "blue" ? "verde" : "amarela");
 const teamNameCap = (team: GameTeam) => (team === "blue" ? "Verde" : "Amarela");
+const difficultyLabel: Record<BotDifficulty, string> = {
+  easy: "Fácil",
+  normal: "Normal",
+  hard: "Difícil",
+};
 
-type RoomResponse = { room: GameRoom; playerId?: string; ownerToken?: string; player?: { id: string; team: GameTeam } };
+type RoomResponse = {
+  room: GameRoom;
+  playerId?: string;
+  ownerToken?: string;
+  player?: { id: string; team: GameTeam };
+};
 
-async function readResponse<T>(response: Response): Promise<T> {
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? "Não foi possível concluir a operação.");
-  return result as T;
+type ApiErrorBody = { error?: string; code?: string; reason?: string };
+
+async function readResponse<T>(response: Response, context: string): Promise<T> {
+  let parsed: unknown = null;
+  const text = await response.text().catch(() => "");
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!response.ok) {
+    const body = (parsed && typeof parsed === "object" ? parsed : {}) as ApiErrorBody;
+    const message = body.error ?? (text.slice(0, 120) || `Erro HTTP ${response.status}`);
+    console.error(
+      `[FutBR:HTTP] ${context} falhou (status=${response.status}, code=${body.code ?? "NONE"}): ${message}`,
+      body.reason ? { reason: body.reason } : undefined,
+    );
+    throw new Error(message);
+  }
+  return (parsed ?? {}) as T;
 }
 
-function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, onRoomUpdate }: {
+function GameCanvas({
+  game,
+  mode,
+  bots,
+  room,
+  playerId,
+  ownerToken,
+  training,
+  onRoomUpdate,
+  onExit,
+}: {
   game: GameId;
   mode: "bot" | "online";
   training?: boolean;
@@ -34,6 +106,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   playerId: string | null;
   ownerToken: string | null;
   onRoomUpdate: (room: GameRoom | null) => void;
+  onExit: () => void;
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -55,6 +128,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
   }, []);
+
   const chargingRef = useRef(false);
   const chargeStartedAtRef = useRef(0);
   const pointerAimRef = useRef({ x: 0, y: 0, active: false });
@@ -64,7 +138,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   const targetRevisionRef = useRef(-1);
   const hasAuthoritativeRef = useRef(false);
   const spacetimeRef = useRef<SpacetimeRoomTransport | null>(null);
-  const udpSnapTickRef = useRef(0);
+  const wsSnapTickRef = useRef(0);
   const keysRef = useRef<Set<string>>(new Set());
   const touchRef = useRef<TouchState>({ x: 0, y: 0, active: false });
   const lastGoalCountRef = useRef(0);
@@ -83,13 +157,16 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   const traumaRef = useRef(0);
   const pausedRef = useRef(false);
   const droppedRef = useRef(0);
+  const countdownRoomRef = useRef<string | null>(null);
+  const lastWriteLogRef = useRef(0);
 
   const [hud, setHud] = useState({ blue: 0, orange: 0, elapsed: 0, winner: null as GameTeam | null, flags: pickTeamFlags() });
   const [goalNotice, setGoalNotice] = useState<{ team: GameTeam; blue: number; orange: number; id: number } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [networkError, setNetworkError] = useState("");
   const [metrics, setMetrics] = useState({ ping: 0, fps: 60, sim: 60, draw: 0, simMs: 0 });
-  const [udpLive, setUdpLive] = useState(false);
+  const [wsLive, setWsLive] = useState(false);
+  const [showTelemetry, setShowTelemetry] = useState(mode === "online");
   const [replayBadge, setReplayBadge] = useState(false);
   const [muted, setMuted] = useState(() => gameAudio.isMuted());
   const [paused, setPaused] = useState(false);
@@ -98,24 +175,31 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   const netStatsRef = useRef({ snapshots: 0, inputSends: 0, snapshotSends: 0, driftMs: 0, lastDiag: 0 });
   const lastInputPersistAtRef = useRef(0);
   const lastSnapshotPersistAtRef = useRef(0);
+
   const roomId = room?.id ?? null;
   const roomStatus = room?.status;
   const isHost = mode === "online" && room?.ownerId === playerId && !!ownerToken;
   const { count: countValue, start: startCountdown, cancel: cancelCountdown, frozenRef: countdownFrozen } = useCountdown();
 
   const prevWinnerRef = useRef<GameTeam | null>(null);
+
+  // Dispara contagem inicial do host apenas UMA vez por sala iniciada (evita reiniciar a cada heartbeat).
   useEffect(() => {
-    // Dono iniciou: contagem para todo mundo que está no campo.
-    if (mode === "online" && roomStatus === "playing" && room?.ownerId === playerId && !!ownerToken) {
-      startCountdown(600);
-    }
-  }, [roomStatus, mode, room, playerId, ownerToken, startCountdown]);
+    if (mode !== "online" || !roomId || roomStatus !== "playing" || !isHost) return;
+    if (countdownRoomRef.current === roomId) return;
+    countdownRoomRef.current = roomId;
+    console.info(`[FutBR:Match] Iniciando contagem 1-2-3-JÁ (host, sala=${roomId}).`);
+    startCountdown(600);
+  }, [roomId, roomStatus, mode, isHost, startCountdown]);
+
   useEffect(() => {
     if (hud.winner && prevWinnerRef.current !== hud.winner) gameAudio.play("whistleEnd", 1);
     prevWinnerRef.current = hud.winner;
   }, [hud.winner]);
 
-  useEffect(() => { roomRef.current = room; }, [room]);
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
 
   useEffect(() => {
     stateRef.current = mode === "online" && roomRef.current
@@ -149,8 +233,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   }, []);
 
   useEffect(() => {
-    // Tela cheia automática ao entrar na partida. Sem gesto recente o
-    // navegador recusa em silêncio e o botão da HUD assume.
     const board = boardRef.current;
     if (!board || document.fullscreenElement) return;
     try {
@@ -171,10 +253,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     };
   }, []);
 
-  // Encerra o replay e volta ao jogo com contagem (placar já aplicado).
-  // Todo mundo volta à formação ANTES da contagem: com a simulação
-  // congelada, o gelo pendente nunca expiraria e os jogadores só voltariam
-  // depois do JÁ.
   const finishReplay = useCallback(() => {
     if (phaseRef.current !== "replay") return;
     replayRef.current = null;
@@ -187,7 +265,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     if (!stateRef.current.winner) startCountdown(600);
   }, [startCountdown]);
 
-  // Reinicia a partida contra bots do zero: placar, posições e contagem.
   const restartMatch = useCallback(() => {
     if (mode !== "bot") return;
     stateRef.current = createBotGame(bots);
@@ -216,8 +293,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     startCountdown(600);
   }, [mode, bots, startCountdown]);
 
-  // Chute/tacada com carga: segurar clique, Espaço ou o botão do toque
-  // aumenta a potência; soltar dispara. O motor valida alcance e cone.
   const beginCharge = useCallback(() => {
     if (phaseRef.current === "replay") {
       finishReplay();
@@ -245,13 +320,10 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     const me = snapshot.players.find((actor) => actor.id === meId && !actor.bot);
     if (!me) return;
     if (pointerAimRef.current.active) {
-      inputRef.current.aimX = pointerAimRef.current.x;
-      inputRef.current.aimY = pointerAimRef.current.y;
+      inputRef.current.aimX = Math.max(-4500, Math.min(4500, pointerAimRef.current.x));
+      inputRef.current.aimY = Math.max(-4500, Math.min(4500, pointerAimRef.current.y));
     } else {
-      // Sem mouse: mira o gol adversário; o motor ajusta o ângulo.
-      // Sem componente vertical: mandar `ball.y` aqui virava o cursor para
-      // cima/baixo e o chute saía torto em parte da tela.
-      inputRef.current.aimX = me.x + (me.team === "blue" ? 1 : -1) * 1000;
+      inputRef.current.aimX = Math.max(-4500, Math.min(4500, me.x + (me.team === "blue" ? 1 : -1) * 1000));
       inputRef.current.aimY = 0;
     }
     const heldFull = (performance.now() - chargeStartedAtRef.current) / 750 >= 1;
@@ -262,7 +334,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     inputRef.current.kickSeq += 1;
   }, [mode, playerId]);
 
-  // Pausa só no modo bot (no online a simulação é compartilhada).
   const togglePause = useCallback(() => {
     if (mode !== "bot") return;
     const next = !pausedRef.current;
@@ -281,9 +352,16 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
         const onCanvas = document.activeElement === canvas;
         if (typing) return;
         if (event.code === "Space" && !event.repeat && onCanvas) beginCharge();
-        if (event.code === "KeyP" && onCanvas) togglePause();
+        if (event.code === "KeyP" && !event.repeat) togglePause();
         if (event.code === "KeyO" && !event.repeat) zoomRef.current = 1;
-        if (event.code === "KeyR" && !event.repeat && training) { const ball = stateRef.current.ball; ball.x = 0; ball.y = 0; ball.vx = 0; ball.vy = 0; ball.spin = 0; }
+        if (event.code === "KeyR" && !event.repeat && training) {
+          const ball = stateRef.current.ball;
+          ball.x = 0;
+          ball.y = 0;
+          ball.vx = 0;
+          ball.vy = 0;
+          ball.spin = 0;
+        }
         keysRef.current.add(event.code);
       }
     };
@@ -319,13 +397,9 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
   }, [releaseKick]);
 
   useEffect(() => {
-    // Busca e decodifica os sons cedo (sem precisar de gesto); o contexto
-    // abre no primeiro clique ou tecla. A partida assume a torcida e cala o
-    // tema do menu.
     gameAudio.preload();
     gameAudio.startMatch();
     gameAudio.stopMenu();
-    if (mode === "bot") startCountdown(600);
     if (!rendererRef.current) rendererRef.current = new GameRenderer();
     const svg = svgRef.current;
     if (!svg) return;
@@ -339,8 +413,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     let renderMsAcc = 0;
     let fpsWindowStart = lastTime;
 
-    // Passo fixo de 60 Hz desacoplado do render: a SIM anda em cadência
-    // constante (anti-espiral com teto de 4 passos) e o FPS mede só o desenho.
     const STEP = 1 / 60;
     let acc = 0;
 
@@ -350,16 +422,15 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       fpsFrames += 1;
 
       if (now - fpsWindowStart >= 500) {
-        const window = Math.max(1, now - fpsWindowStart);
-        const fps = Math.round((fpsFrames * 1000) / window);
-        const sim = Math.round((simSteps * 1000) / window);
+        const windowMs = Math.max(1, now - fpsWindowStart);
+        const fps = Math.round((fpsFrames * 1000) / windowMs);
+        const sim = Math.round((simSteps * 1000) / windowMs);
         const draw = Math.round((renderMsAcc / Math.max(1, fpsFrames)) * 10) / 10;
         const simMs = Math.round((simMsAcc / Math.max(1, simSteps)) * 100) / 100;
         fpsRef.current = fps;
-        // Flush único a cada 500ms: evita re-render por medição de rede.
         setMetrics({ ping: pingRef.current, fps, sim, draw, simMs });
         if (droppedRef.current > 0) {
-          console.warn(`[Perf] SIM descartou backlog ${droppedRef.current}x: física acima do teto por fatia.`);
+          console.warn(`[FutBR:Perf] SIM descartou backlog ${droppedRef.current}x: física acima do teto por fatia.`);
           droppedRef.current = 0;
         }
         fpsFrames = 0;
@@ -384,19 +455,15 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       const currentRoom = roomRef.current;
       const host = mode === "online" && currentRoom?.ownerId === playerId && !!ownerToken;
       const authoritative = mode === "bot" ? true : host;
-      // Replay local só para quem simula com autoridade (bot + host); o
-      // convidado assiste ao gol pelo snapshot e mantém o placar antigo.
       const canReplay = mode === "bot" || host;
       const deadBall = phaseRef.current === "board" || phaseRef.current === "replay";
       const fireGoal = (team: GameTeam) => {
         if (!canReplay || phaseRef.current !== "play") return;
-        // Placar primeiro: aplica o gol na hora e mostra o GOOOL por 1,8s.
-        // O replay vem depois, com o gelo estendido para o reset cair no fim.
         const st = stateRef.current;
         const goalAt = st.elapsed;
         applyGoal(st, team);
         if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) traumaRef.current = 1;
-        const kept = bufferRef.current.filter((frame) => frame.t >= goalAt - 4);
+        const kept = bufferRef.current.filter((item) => item.t >= goalAt - 4);
         const usable = kept.length > 1 ? kept : bufferRef.current.slice(-30);
         const span = usable.length > 1 ? usable[usable.length - 1].t - usable[0].t : 1;
         const duration = Math.max(1, Math.min(5, span));
@@ -418,14 +485,11 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
 
       const localId = mode === "bot" ? "local" : (playerId ?? "");
 
-      // Câmera fixa no centro do campo: sempre alinhada e enquadrada.
-      // O zoom enche a tela conforme o tamanho do mapa.
       const st = stateRef.current;
       const fw = st.field.w;
       const fh = st.field.h;
       const zoom = Math.max(1, Math.min(1400 / fw, 760 / fh) * 0.85) * zoomRef.current;
       const cam = { x: 0, y: 0, zoom };
-      // Tremor do gol: impulso que decai em ~1s, sem mexer no replay.
       if (traumaRef.current > 0 && phaseRef.current !== "replay") {
         traumaRef.current = Math.max(0, traumaRef.current - dt * 1.4);
         const shove = traumaRef.current * traumaRef.current * 14;
@@ -438,7 +502,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
         now: now / 1000,
       };
 
-      // Pausado: congela tudo e só desenha o quadro parado.
       if (pausedRef.current) {
         rendererRef.current?.draw(stateRef.current, renderOptions);
         frame = requestAnimationFrame(run);
@@ -450,22 +513,28 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       const tSim0 = performance.now();
       if (!countdownFrozen.current) {
         while (acc >= STEP && steps < 4) {
-        if (mode === "bot") {
-          stepGame(stateRef.current, deadBall ? {} : { local: inputRef.current }, lastKicksRef.current, STEP, stepOptions);
-        } else if (mode === "online" && playerId && currentRoom?.status === "playing") {
-          if (host) updateOnlineRoster(stateRef.current, currentRoom.players);
-          stepGame(stateRef.current, deadBall ? {} : { ...remoteInputsRef.current, [playerId]: inputRef.current }, lastKicksRef.current, STEP, stepOptions);
-          if (!host) {
-            reconcileAuthoritativeState(stateRef.current, targetRef.current, playerId, STEP);
-            // Atraso efetivo da sincronização: quanto o relógio local está à
-            // frente do último snapshot do host (≈ latência de publicação).
-            if (targetRef.current) netStatsRef.current.driftMs = Math.round((stateRef.current.elapsed - targetRef.current.elapsed) * 1000);
+          if (mode === "bot") {
+            stepGame(stateRef.current, deadBall ? {} : { local: inputRef.current }, lastKicksRef.current, STEP, stepOptions);
+          } else if (mode === "online" && playerId && currentRoom?.status === "playing") {
+            if (host) updateOnlineRoster(stateRef.current, currentRoom.players);
+            stepGame(
+              stateRef.current,
+              deadBall ? {} : { ...remoteInputsRef.current, [playerId]: inputRef.current },
+              lastKicksRef.current,
+              STEP,
+              stepOptions,
+            );
+            if (!host) {
+              reconcileAuthoritativeState(stateRef.current, targetRef.current, playerId, STEP);
+              if (targetRef.current) {
+                netStatsRef.current.driftMs = Math.round((stateRef.current.elapsed - targetRef.current.elapsed) * 1000);
+              }
+            }
+          } else {
+            break;
           }
-        } else {
-          break;
-        }
-        acc -= STEP;
-        steps += 1;
+          acc -= STEP;
+          steps += 1;
         }
         if (steps === 4) {
           acc = 0;
@@ -479,9 +548,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
 
       const tRender0 = performance.now();
 
-      // Anel do replay: guarda os últimos ~12s com carimbo de tempo da sim.
-      // O carimbo garante 1x na reprodução em qualquer taxa de quadros.
-      // Congelado na contagem: nada para gravar.
       if (phaseRef.current === "play" && !countdownFrozen.current) {
         const snapshot = stateRef.current;
         bufferRef.current.push({
@@ -489,13 +555,14 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
           players: snapshot.players.map((actor) => ({ ...actor })),
           ball: { ...snapshot.ball },
         });
-        while (bufferRef.current.length > 720
-          || (bufferRef.current.length > 60 && bufferRef.current[0].t < snapshot.elapsed - 12)) {
+        while (
+          bufferRef.current.length > 720
+          || (bufferRef.current.length > 60 && bufferRef.current[0].t < snapshot.elapsed - 12)
+        ) {
           bufferRef.current.shift();
         }
       }
 
-      // Placar por 1,8s, depois o replay em velocidade real, depois o jogo.
       if (phaseRef.current === "board" && now >= boardUntilRef.current && replayRef.current) {
         phaseRef.current = "replay";
         replayTRef.current = 0;
@@ -513,15 +580,13 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
           finishReplay();
           rendererRef.current?.draw(stateRef.current, renderOptions);
         } else {
-          const frame = replay.frames[replay.index];
-          rendererRef.current?.draw({ ...stateRef.current, players: frame.players, ball: frame.ball }, renderOptions);
+          const replayFrame = replay.frames[replay.index];
+          rendererRef.current?.draw({ ...stateRef.current, players: replayFrame.players, ball: replayFrame.ball }, renderOptions);
         }
       } else {
         rendererRef.current?.draw(stateRef.current, renderOptions);
       }
 
-      // Áudio: chute e disco (salto de velocidade), parede e tabelas
-      // (inversão com o timbre do material) e trave.
       {
         const sim = stateRef.current;
         const ball = sim.ball;
@@ -582,7 +647,6 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       if (now - hudTime > 180) {
         const state = stateRef.current;
         setHud({ blue: state.score.blue, orange: state.score.orange, elapsed: state.elapsed, winner: state.winner, flags: state.flags });
-        // Match-point empatado: batidas em loop até sair o gol do título.
         const target = TARGET_SCORE;
         const matchPoint = !state.winner && state.score.blue === state.score.orange && state.score.blue === target - 1;
         if (matchPoint && !matchPointRef.current) {
@@ -599,88 +663,88 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     };
 
     frame = requestAnimationFrame(run);
-    return () => { cancelAnimationFrame(frame); gameAudio.stopMatch(); gameAudio.stopStomps(); };
-  }, [game, mode, playerId, ownerToken, finishReplay, countdownFrozen, startCountdown]);
+    return () => {
+      cancelAnimationFrame(frame);
+      gameAudio.stopMatch();
+      gameAudio.stopStomps();
+    };
+  }, [game, mode, playerId, ownerToken, finishReplay, countdownFrozen]);
 
-  const acceptTarget = useCallback((snapshot: GameSnapshot, hard = false) => {
-    const current = targetRef.current;
-    // Reiniciar a partida zera o relógio junto com a revisão: sem tratar isso,
-    // snapshots com revisão menor seriam rejeitados para sempre.
-    const restarted = !!current && snapshot.elapsed + 1 < current.elapsed;
-    if (!hard && !restarted && snapshot.revision < targetRevisionRef.current) return;
-    targetRevisionRef.current = snapshot.revision;
-    targetRef.current = snapshot;
+  const acceptTarget = useCallback(
+    (snapshot: GameSnapshot, hard = false) => {
+      const current = targetRef.current;
+      const restarted = !!current && snapshot.elapsed + 1 < current.elapsed;
+      if (!hard && !restarted && snapshot.revision < targetRevisionRef.current) return;
+      targetRevisionRef.current = snapshot.revision;
+      targetRef.current = snapshot;
 
-    // A adoção dura (substituir a simulação local inteira) fica restrita ao
-    // primeiro snapshot, às reconexões e aos reinícios da partida. No fluxo
-    // normal o snapshot é apenas o ALVO da correção suave aplicada a cada
-    // frame: adotá-lo inteiro faria o convidado voltar no tempo a cada evento
-    // publicado pelo host (lag sentido por quem não criou a sala).
-    if (hard || restarted || !hasAuthoritativeRef.current) {
-      const firstEver = !hasAuthoritativeRef.current;
-      stateRef.current = {
-        ...snapshot,
-        players: snapshot.players.map((actor) => ({ ...actor })),
-        ball: { ...snapshot.ball },
-        score: { ...snapshot.score },
-      };
-      hasAuthoritativeRef.current = true;
-      // Convidado junto do apito inicial conta junto; entrando no meio de
-      // partida em andamento, cancela a contagem e segue o jogo.
-      if (firstEver) {
-        if (snapshot.elapsed > 5) cancelCountdown();
-        else startCountdown(600);
+      if (hard || restarted || !hasAuthoritativeRef.current) {
+        const firstEver = !hasAuthoritativeRef.current;
+        stateRef.current = {
+          ...snapshot,
+          players: snapshot.players.map((actor) => ({ ...actor })),
+          ball: { ...snapshot.ball },
+          score: { ...snapshot.score },
+        };
+        hasAuthoritativeRef.current = true;
+        if (firstEver) {
+          if (snapshot.elapsed > 5) cancelCountdown();
+          else startCountdown(600);
+        }
+        console.info(
+          `[FutBR:Match] Estado autoritativo adotado (rev=${snapshot.revision}, relógio=${snapshot.elapsed.toFixed(2)}s${hard ? ", adoção dura" : ""}).`,
+        );
       }
-      console.info(`[Net] Estado autoritativo adotado (rev=${snapshot.revision}, relógio=${snapshot.elapsed.toFixed(2)}s${hard ? ", adoção dura" : ""}).`);
-    }
-  }, [cancelCountdown, startCountdown]);
+    },
+    [cancelCountdown, startCountdown],
+  );
 
-  const resync = useCallback(async (hard = false): Promise<boolean> => {
-    if (mode !== "online" || !roomId || !playerId) return false;
+  const resync = useCallback(
+    async (hard = false): Promise<boolean> => {
+      if (mode !== "online" || !roomId || !playerId) return false;
 
-    const startedAt = performance.now();
-    try {
-      const response = await fetch(`/api/games/rooms/${roomId}/state?game=${game}`, { cache: "no-store" });
-      pingRef.current = Math.max(0, Math.round(performance.now() - startedAt));
+      const startedAt = performance.now();
+      try {
+        const response = await fetch(`/api/games/rooms/${roomId}/state?game=${game}`, { cache: "no-store" });
+        pingRef.current = Math.max(0, Math.round(performance.now() - startedAt));
 
-      if (response.status === 404) {
-        onRoomUpdate(null);
+        if (response.status === 404) {
+          console.warn(`[FutBR:HTTP] GET /state retornou 404 — sala ${roomId} não existe mais.`);
+          onRoomUpdate(null);
+          return false;
+        }
+
+        const state = await readResponse<{ room: GameRoom; snapshot: GameSnapshot | null; inputs: Record<string, GameInput> }>(
+          response,
+          `GET /api/games/rooms/${roomId}/state`,
+        );
+        roomRef.current = state.room;
+        onRoomUpdate(state.room);
+        remoteInputsRef.current = state.inputs;
+
+        const host = state.room.ownerId === playerId && !!ownerToken;
+        if (!host && state.room.status === "playing" && state.snapshot) {
+          acceptTarget(state.snapshot, hard);
+        }
+
+        setNetworkError("");
+        return true;
+      } catch (error) {
+        setNetworkError(error instanceof Error ? error.message : "Conexão indisponível.");
         return false;
       }
+    },
+    [game, mode, roomId, playerId, ownerToken, onRoomUpdate, acceptTarget],
+  );
 
-      const state = await readResponse<{ room: GameRoom; snapshot: GameSnapshot | null; inputs: Record<string, GameInput> }>(response);
-      roomRef.current = state.room;
-      onRoomUpdate(state.room);
-      remoteInputsRef.current = state.inputs;
-
-      const host = state.room.ownerId === playerId && !!ownerToken;
-      if (!host && state.room.status === "playing" && state.snapshot) {
-        // Reconexões (force) adotam o estado inteiro; o polling de fallback
-        // usa apenas o alvo suave, para não puxar o jogo de volta a cada leitura.
-        acceptTarget(state.snapshot, hard);
-      }
-
-      setNetworkError("");
-      return true;
-    } catch (error) {
-      console.error(`[Network] Resync failed:`, error);
-      setNetworkError(error instanceof Error ? error.message : "Conexão indisponível.");
-      return false;
-    }
-  }, [game, mode, roomId, playerId, ownerToken, onRoomUpdate, acceptTarget]);
-
-  // Sem canal push, a sala chega pelo UDP (jogo) e pela sondagem HTTP
-  // (lobby e fallback): resync periódico + heartbeat cobrem elenco e status.
-
-  // Via rápida SpacetimeDB para inputs/snapshots. O HTTP continua
-  // persistindo tudo no Redis. Sem conexão, segue só no HTTP.
+  // Via rápida SpacetimeDB WS para inputs/snapshots; HTTP continua persistindo no Redis como fallback.
   useEffect(() => {
     if (mode !== "online" || !roomId || !playerId || !SpacetimeRoomTransport.available()) return;
     const transport = new SpacetimeRoomTransport();
     spacetimeRef.current = transport;
     let disposed = false;
     const timer = setInterval(() => {
-      if (!disposed) setUdpLive(transport.status === "connected");
+      if (!disposed) setWsLive(transport.status === "connected");
     }, 1000);
     void transport.connect(roomId, playerId).then((channel) => {
       if (disposed || !channel) return;
@@ -695,7 +759,7 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       transport.onInput((id, remoteInput) => {
         remoteInputsRef.current[id] = remoteInput;
       });
-      setUdpLive(true);
+      setWsLive(true);
     });
     return () => {
       disposed = true;
@@ -712,39 +776,53 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     let inputInFlight = 0;
     let snapshotInFlight = 0;
     let lastInputJson: string | null = null;
-    // Cadência fixa de 50ms, independente da latência. Cada transmissão leva
-    // o estado mais recente e a próxima sai 50ms depois, mesmo com a anterior
-    // em voo. Antes, esperar a resposta limitava o fluxo a ~2 envios/s.
     const TICK_MS = 50;
     const MAX_IN_FLIGHT = 3;
-    // Com UDP ativo, inputs e snapshots vão direto (sem POST no caminho
-    // quente); o POST fica como persistência para o Redis, que alimenta o
-    // resync de quem entra ou reconecta e a sondagem de quem está sem UDP.
     const PERSIST_INPUT_MS = 250;
     const PERSIST_SNAPSHOT_MS = 300;
 
-    const post = (payload: unknown) => {
+    const post = async (payload: { action: string } & Record<string, unknown>) => {
       const startedAt = performance.now();
-      return fetch(`/api/games/rooms/${roomId}/state`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        cache: "no-store",
-      }).then((response) => {
-        // Ping = RTT da escrita (servidor + Redis), suavizado para o HUD.
+      try {
+        const response = await fetch(`/api/games/rooms/${roomId}/state`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          cache: "no-store",
+        });
         const sample = Math.max(0, Math.round(performance.now() - startedAt));
         pingRef.current = Math.round(pingRef.current ? pingRef.current * 0.6 + sample * 0.4 : sample);
         if (response.status === 404) {
+          console.warn(`[FutBR:HTTP] POST /state (${payload.action}) retornou 404 — encerrando sessão na sala ${roomId}.`);
           active = false;
           onRoomUpdate(null);
           return;
         }
-        if (!response.ok) throw new Error("Conexão com a partida interrompida.");
+        if (!response.ok) {
+          let detail = `Erro HTTP ${response.status}`;
+          try {
+            const errJson = (await response.json()) as ApiErrorBody;
+            detail = errJson.reason ? `${errJson.error ?? detail} (${errJson.reason})` : (errJson.error ?? detail);
+          } catch {
+            // resposta sem JSON
+          }
+          const now = performance.now();
+          if (now - lastWriteLogRef.current > 2000) {
+            lastWriteLogRef.current = now;
+            console.error(`[FutBR:HTTP] POST /api/games/rooms/${roomId}/state (${payload.action}) falhou (status=${response.status}): ${detail}`);
+          }
+          if (active) setNetworkError(detail);
+          return;
+        }
         if (active) setNetworkError("");
-      }).catch((error: unknown) => {
-        console.error(`[Network] Falha na escrita:`, error);
+      } catch (error) {
+        const now = performance.now();
+        if (now - lastWriteLogRef.current > 2000) {
+          lastWriteLogRef.current = now;
+          console.error(`[FutBR:HTTP] Exceção de rede em POST /state (${payload.action}, sala=${roomId}):`, error);
+        }
         if (active) setNetworkError(error instanceof Error ? error.message : "Conexão indisponível.");
-      });
+      }
     };
 
     const tick = () => {
@@ -753,34 +831,31 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
       const currentRoom = roomRef.current;
       const host = currentRoom?.ownerId === playerId && !!ownerToken;
       const playing = currentRoom?.status === "playing";
-      const udp = spacetimeRef.current;
-      const udpConnected = !!udp && udp.status === "connected";
+      const transport = spacetimeRef.current;
+      const wsConnected = !!transport && transport.status === "connected";
       const stats = netStatsRef.current;
 
-      // Input: só sai quando muda de fato (virar, correr, carregar o chute),
-      // o que elimina o tráfego de um jogador parado.
       const inputJson = JSON.stringify(inputRef.current);
       const inputChanged = inputJson !== lastInputJson;
-      // Input: via rápida UDP ao mudar; HTTP como transporte (sondagem) e
-      // persistência quando sem UDP.
       if (inputChanged) {
         lastInputJson = inputJson;
         stats.inputSends += 1;
-        if (udpConnected) udp.sendInput(playerId, { ...inputRef.current });
+        if (wsConnected) transport.sendInput(playerId, { ...inputRef.current });
         else if (inputInFlight < MAX_IN_FLIGHT) {
           inputInFlight += 1;
-          void post({ game, playerId, action: "input", input: { ...inputRef.current } }).finally(() => { inputInFlight -= 1; });
+          void post({ game, playerId, action: "input", input: { ...inputRef.current } }).finally(() => {
+            inputInFlight -= 1;
+          });
         }
       }
-      if (udpConnected && now - lastInputPersistAtRef.current >= PERSIST_INPUT_MS && inputInFlight < 1) {
+      if (wsConnected && now - lastInputPersistAtRef.current >= PERSIST_INPUT_MS && inputInFlight < 1) {
         inputInFlight += 1;
         lastInputPersistAtRef.current = now;
-        void post({ game, playerId, action: "input", input: { ...inputRef.current } }).finally(() => { inputInFlight -= 1; });
+        void post({ game, playerId, action: "input", input: { ...inputRef.current } }).finally(() => {
+          inputInFlight -= 1;
+        });
       }
 
-      // Snapshot: o host publica o estado autoritativo no mesmo ritmo. Cópia
-      // rasa por nível, pois a simulação muta `stateRef.current` a cada frame
-      // e a codificação da mensagem pode ocorrer depois do envio.
       if (host && playing) {
         const snapshotCopy: GameSnapshot = {
           ...stateRef.current,
@@ -789,29 +864,31 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
           score: { ...stateRef.current.score },
         };
         stats.snapshotSends += 1;
-        if (udpConnected) {
-          // Snapshot do host via UDP a ~10 Hz (tick de 50ms, um sim um não).
-          udpSnapTickRef.current += 1;
-          if (udpSnapTickRef.current % 2 === 0) udp.sendSnapshot(snapshotCopy);
-        }
-        if (udpConnected) {
+        if (wsConnected) {
+          wsSnapTickRef.current += 1;
+          if (wsSnapTickRef.current % 2 === 0) transport.sendSnapshot(snapshotCopy);
           if (now - lastSnapshotPersistAtRef.current >= PERSIST_SNAPSHOT_MS && snapshotInFlight < 1) {
             snapshotInFlight += 1;
             lastSnapshotPersistAtRef.current = now;
-            void post({ game, playerId, ownerToken, action: "snapshot", snapshot: stateRef.current }).finally(() => { snapshotInFlight -= 1; });
+            void post({ game, playerId, ownerToken, action: "snapshot", snapshot: snapshotCopy }).finally(() => {
+              snapshotInFlight -= 1;
+            });
           }
         } else if (snapshotInFlight < MAX_IN_FLIGHT) {
           snapshotInFlight += 1;
-          void post({ game, playerId, ownerToken, action: "snapshot", snapshot: stateRef.current }).finally(() => { snapshotInFlight -= 1; });
+          void post({ game, playerId, ownerToken, action: "snapshot", snapshot: snapshotCopy }).finally(() => {
+            snapshotInFlight -= 1;
+          });
         }
       }
 
-      // Resumo de rede a cada ~2s: escrita, taxas e atraso de sync.
       if (stats.lastDiag === 0) stats.lastDiag = now;
       const diagWindow = now - stats.lastDiag;
-      if (diagWindow >= 2000) {
-        const via = udpConnected ? "udp" : "http";
-        console.info(`[Net] sala=${roomId} via=${via} post=${pingRef.current}ms fps=${Math.round(fpsRef.current)} inputs=${Math.round((stats.inputSends * 1000) / diagWindow)}/s publicados=${Math.round((stats.snapshotSends * 1000) / diagWindow)}/s recebidos=${Math.round((stats.snapshots * 1000) / diagWindow)}/s atraso=${stats.driftMs}ms host=${host ? "sim" : "não"}`);
+      if (diagWindow >= 4000) {
+        const via = wsConnected ? "ws" : "http";
+        console.info(
+          `[FutBR:Net] sala=${roomId} via=${via} post=${pingRef.current}ms fps=${Math.round(fpsRef.current)} inputs=${Math.round((stats.inputSends * 1000) / diagWindow)}/s publicados=${Math.round((stats.snapshotSends * 1000) / diagWindow)}/s recebidos=${Math.round((stats.snapshots * 1000) / diagWindow)}/s atraso=${stats.driftMs}ms host=${host ? "sim" : "não"}`,
+        );
         stats.inputSends = 0;
         stats.snapshotSends = 0;
         stats.snapshots = 0;
@@ -822,13 +899,15 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     };
 
     tick();
-    return () => { active = false; clearTimeout(timer); };
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [game, mode, roomId, playerId, ownerToken, onRoomUpdate]);
 
-  // Sondagem de leitura: ativa somente sem UDP (fallback). Com UDP, o jogo
-  // chega pelo transporte rápido e o resync cobre entradas e reconexões.
+  // Sondagem HTTP de leitura: ativa somente quando o WS do SpacetimeDB não está conectado.
   useEffect(() => {
-    if (mode !== "online" || !roomId || !playerId || udpLive) return;
+    if (mode !== "online" || !roomId || !playerId || wsLive) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
 
@@ -839,14 +918,17 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     };
 
     void read();
-    return () => { active = false; clearTimeout(timer); };
-  }, [game, mode, roomId, playerId, udpLive, resync]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [game, mode, roomId, playerId, wsLive, resync]);
 
   const aimAtPointer = (event: React.PointerEvent<SVGSVGElement>) => {
     const point = rendererRef.current?.pointToField(event.clientX, event.clientY) ?? { x: 0, y: 0 };
     pointerAimRef.current = { x: point.x, y: point.y, active: true };
-    inputRef.current.aimX = point.x;
-    inputRef.current.aimY = point.y;
+    inputRef.current.aimX = Math.max(-4500, Math.min(4500, point.x));
+    inputRef.current.aimY = Math.max(-4500, Math.min(4500, point.y));
   };
 
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -879,43 +961,102 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
     }
   };
 
+  const toggleMute = () => {
+    const next = !muted;
+    gameAudio.setMuted(next);
+    setMuted(next);
+    if (!next) gameAudio.ensure();
+  };
+
   const time = `${String(Math.floor(hud.elapsed / 60)).padStart(2, "0")}:${String(Math.floor(hud.elapsed % 60)).padStart(2, "0")}`;
   const targetScore = TARGET_SCORE;
-  // Semáforo da conexão: verde estável, amarelo atento, vermelho ruim.
   const pingTone = metrics.ping < 80 ? "ok" : metrics.ping < 180 ? "mid" : "bad";
   const fpsTone = metrics.fps > 55 ? "ok" : metrics.fps > 35 ? "mid" : "bad";
   const simTone = metrics.sim >= 55 ? "ok" : "bad";
+
   return (
     <div ref={boardRef} className="game-board-wrap">
       <div className="game-board-hud">
-        <div className="game-score-team">
-          <Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={22} height={16} className="game-hud-flag" />
-          <span className="game-score-name">{teamNameCap("blue")}</span>
-          <strong>{hud.blue}</strong>
+        <button type="button" className="game-hud-exit" onClick={onExit} title="Sair da partida">
+          <ArrowLeft size={14} /> <span>Sair</span>
+        </button>
+
+        <div className="game-scoreboard">
+          <div className="game-score-team">
+            <Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={22} height={16} className="game-hud-flag" />
+            <span className="game-score-name">{teamNameCap("blue")}</span>
+            <strong>{hud.blue}</strong>
+          </div>
+          <div className="game-clock" aria-label={`Tempo ${time}`}>
+            <span>{time}</span>
+            <small>até {targetScore}</small>
+          </div>
+          <div className="game-score-team away">
+            <strong>{hud.orange}</strong>
+            <span className="game-score-name">{teamNameCap("orange")}</span>
+            <Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={22} height={16} className="game-hud-flag" />
+          </div>
         </div>
-        <div className="game-clock" aria-label={`Tempo ${time}`}>
-          <span>{time}</span>
-          <small>até {targetScore}</small>
+
+        <div className="game-hud-tools">
+          <button
+            type="button"
+            className={`game-fullscreen-button${showTelemetry ? " is-active" : ""}`}
+            onClick={() => setShowTelemetry((v) => !v)}
+            aria-label={showTelemetry ? "Ocultar telemetria" : "Mostrar telemetria"}
+            title={showTelemetry ? "Ocultar telemetria" : "Telemetria"}
+          >
+            <Activity size={14} />
+          </button>
+          <button
+            type="button"
+            className="game-fullscreen-button"
+            onClick={toggleMute}
+            aria-label={muted ? "Ativar som" : "Silenciar"}
+            title={muted ? "Ativar som" : "Silenciar"}
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+          <button
+            type="button"
+            className="game-fullscreen-button"
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? "Sair da tela cheia" : "Colocar jogo em tela cheia"}
+            title={isFullscreen ? "Sair da tela cheia" : "Tela cheia"}
+          >
+            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
         </div>
-        <div className="game-score-team away">
-          <strong>{hud.orange}</strong>
-          <span className="game-score-name">{teamNameCap("orange")}</span>
-          <Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={22} height={16} className="game-hud-flag" />
-        </div>
-        <button type="button" className="game-fullscreen-button" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? "Sair da tela cheia" : "Colocar jogo em tela cheia"} title={isFullscreen ? "Sair da tela cheia" : "Tela cheia"}>{isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
       </div>
 
       <div className="game-canvas-shell">
-        <div className="game-net-hud" role="status" aria-label="Desempenho e conexão">
-          {mode === "online" && <span className="game-net-hud-mode">{!roomId || !playerId ? "Preparando sala…" : transportText(udpLive)}</span>}
-          {mode === "online" && <span className={`game-net-hud-${pingTone}`}><i aria-hidden="true" />ping {metrics.ping}ms</span>}
-          <span className={`game-net-hud-${simTone}`}><i aria-hidden="true" />sim {metrics.sim}</span>
-          <span className={`game-net-hud-${fpsTone}`}><i aria-hidden="true" />fps {metrics.fps}</span>
-          <span className="game-net-hud-mode"><i aria-hidden="true" />draw {metrics.draw}ms</span>
-        </div>
-        {replayBadge && <button type="button" className="game-replay-badge" onClick={() => finishReplay()}><strong>Replay</strong> / clique para pular</button>}
+        {showTelemetry && (
+          <div className="game-net-hud" role="status" aria-label="Desempenho e conexão">
+            {mode === "online" && <span className="game-net-hud-mode">{!roomId || !playerId ? "Preparando…" : transportText(wsLive)}</span>}
+            {mode === "online" && <span className={`game-net-hud-${pingTone}`}><i aria-hidden="true" />{metrics.ping}ms</span>}
+            <span className={`game-net-hud-${simTone}`}><i aria-hidden="true" />sim {metrics.sim}</span>
+            <span className={`game-net-hud-${fpsTone}`}><i aria-hidden="true" />fps {metrics.fps}</span>
+          </div>
+        )}
+
+        {replayBadge && (
+          <button type="button" className="game-replay-badge" onClick={() => finishReplay()}>
+            <strong>Replay</strong> · clique para pular
+          </button>
+        )}
+
         <CountdownOverlay value={countValue} />
-        {paused && <div className="game-waiting">Pausado. Aperte P para continuar.</div>}
+
+        {paused && (
+          <div className="game-modal-overlay" role="dialog" aria-label="Jogo pausado">
+            <strong>Jogo pausado</strong>
+            <p>Aperte P ou escolha uma opção abaixo.</p>
+            <div className="game-modal-actions">
+              <button type="button" className="game-primary-button" onClick={togglePause}><Play size={14} /> Continuar</button>
+              <button type="button" className="game-secondary-button" onClick={restartMatch}><RefreshCcw size={14} /> Reiniciar</button>
+            </div>
+          </div>
+        )}
 
         <svg
           ref={svgRef}
@@ -929,21 +1070,75 @@ function GameCanvas({ game, mode, bots, room, playerId, ownerToken, training, on
           onPointerCancel={onPointerUp}
           onContextMenu={(event) => event.preventDefault()}
         />
+
         <TouchControls touchRef={touchRef} onKickStart={beginCharge} onKickEnd={releaseKick} />
-        {mode === "online" && room?.status === "waiting" && <div className="game-waiting">{isHost ? "Convide jogadores e clique em Iniciar partida." : "Aguardando o dono iniciar a partida."}</div>}
-        {goalNotice && <div key={goalNotice.id} className="game-goal-overlay" role="status"><span>GOOOL</span><strong className="game-goal-score"><Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={36} height={27} className="goal-flag" /><em className={goalNotice.team === "blue" ? "goal-scorer" : undefined}>{teamNameCap("blue")}</em>{goalNotice.blue} <i>X</i> {goalNotice.orange}<em className={goalNotice.team === "orange" ? "goal-scorer" : undefined}>{teamNameCap("orange")}</em><Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={36} height={27} className="goal-flag" /></strong><small>Equipe {teamName(goalNotice.team)} marcou</small></div>}
-        {hud.winner && !goalNotice && <div className="game-waiting">Equipe {teamName(hud.winner)} venceu.</div>}
+
+        {mode === "online" && room?.status === "waiting" && (
+          <div className="game-waiting">
+            {isHost ? "Convide jogadores e clique em Iniciar partida." : "Aguardando o dono iniciar a partida."}
+          </div>
+        )}
+
+        {goalNotice && (
+          <div key={goalNotice.id} className="game-goal-overlay" role="status">
+            <span>GOOOL</span>
+            <strong className="game-goal-score">
+              <Image src={`/games/flags/4x3/${hud.flags.blue}.svg`} alt="" width={36} height={27} className="goal-flag" />
+              <em className={goalNotice.team === "blue" ? "goal-scorer" : undefined}>{teamNameCap("blue")}</em>
+              {goalNotice.blue} <i>X</i> {goalNotice.orange}
+              <em className={goalNotice.team === "orange" ? "goal-scorer" : undefined}>{teamNameCap("orange")}</em>
+              <Image src={`/games/flags/4x3/${hud.flags.orange}.svg`} alt="" width={36} height={27} className="goal-flag" />
+            </strong>
+            <small>Equipe {teamName(goalNotice.team)} marcou</small>
+          </div>
+        )}
+
+        {hud.winner && !goalNotice && (
+          <div className="game-modal-overlay" role="dialog" aria-label="Fim da partida">
+            <span className="game-overline">Fim de jogo</span>
+            <strong>Equipe {teamName(hud.winner)} venceu!</strong>
+            <p>Placar final: {teamNameCap("blue")} {hud.blue} × {hud.orange} {teamNameCap("orange")}</p>
+            <div className="game-modal-actions">
+              {mode === "bot" && (
+                <button type="button" className="game-primary-button" onClick={restartMatch}>
+                  <RefreshCcw size={14} /> Jogar novamente
+                </button>
+              )}
+              <button type="button" className="game-secondary-button" onClick={onExit}>
+                <ArrowLeft size={14} /> Voltar
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="game-board-footer">
-        <span>WASD/setas mover / Segure clique ou Espaço para carregar o chute / Scroll zoom / O resetar{training ? " / R bola ao centro" : ""}{mode === "bot" ? " / P pausar" : ""}</span>
-        <span className="game-board-footer-right">
-          {mode === "bot" && <button type="button" onClick={restartMatch} aria-label="Reiniciar partida" title="Reiniciar partida"><RefreshCcw size={15} /> Reiniciar</button>}
-          {mode === "bot" && <button type="button" onClick={togglePause} aria-label={paused ? "Continuar" : "Pausar"} title={paused ? "Continuar (P)" : "Pausar (P)"}>{paused ? <Play size={15} /> : <Pause size={15} />} {paused ? "Continuar" : "Pausar"}</button>}
-          <button type="button" onClick={() => { const next = !muted; gameAudio.setMuted(next); setMuted(next); if (!next) gameAudio.ensure(); }} aria-label={muted ? "Ativar som" : "Silenciar"} title={muted ? "Ativar som" : "Silenciar"}>{muted ? <VolumeX size={15} /> : <Volume2 size={15} />} {muted ? "Mudo" : "Som"}</button>
+        <span className="game-controls-hint">
+          WASD / Setas mover · Segure clique ou Espaço para chutar · Scroll zoom · O resetar
+          {training ? " · R bola ao centro" : ""}
+          {mode === "bot" ? " · P pausar" : ""}
         </span>
-        {networkError && <p className="game-error" role="status">{networkError}</p>}
+        {mode === "bot" && (
+          <span className="game-board-footer-right">
+            <button type="button" onClick={restartMatch} title="Reiniciar partida">
+              <RefreshCcw size={14} /> Reiniciar
+            </button>
+            <button type="button" onClick={togglePause} title={paused ? "Continuar (P)" : "Pausar (P)"}>
+              {paused ? <Play size={14} /> : <Pause size={14} />} {paused ? "Continuar" : "Pausar"}
+            </button>
+          </span>
+        )}
       </div>
+      {networkError && (
+        <div className="game-net-banner" role="alert">
+          <span>{networkError}</span>
+          {mode === "online" && (
+            <button type="button" onClick={() => void resync(true)}>
+              <RefreshCcw size={13} /> Ressincronizar
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -952,7 +1147,7 @@ export function GameExperience({ game }: { game: GameId }) {
   const [mode, setMode] = useState<"bot" | "online">("bot");
   const [bots, setBots] = useState<BotCounts>({ blue: 1, orange: 2, difficulty: "normal" });
   const [training, setTraining] = useState(false);
-  const [name, setName] = useState(() => typeof window === "undefined" ? "" : (sessionStorage.getItem("pedro-games-name") ?? ""));
+  const [name, setName] = useState(() => (typeof window === "undefined" ? "" : (sessionStorage.getItem("pedro-games-name") ?? "")));
   const [team, setTeam] = useState<GameTeam>("orange");
   const [roomCode, setRoomCode] = useState("");
   const [rooms, setRooms] = useState<GameRoom[]>([]);
@@ -961,13 +1156,22 @@ export function GameExperience({ game }: { game: GameId }) {
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  // Fluxo FutBR com cara de jogo: menu, ajustes, pré-partida e partida.
+  const [copied, setCopied] = useState(false);
   const [futScreen, setFutScreen] = useState<"menu" | "setup" | "match" | "settings">("menu");
+  const [returnScreen, setReturnScreen] = useState<"menu" | "setup">("menu");
   const [volume, setVolume] = useState(() => gameAudio.getVolume());
-  // O FutBR tem página própria; os links de sala acompanham a página atual.
   const gamePath = "/futbr";
 
-  // Tema do menu toca sozinho nas telas (o contexto libera no gesto).
+  const updateName = (value: string) => {
+    setName(value);
+    try {
+      sessionStorage.setItem("pedro-games-name", value);
+    } catch {
+      // storage indisponível
+    }
+  };
+
+  // Tema do menu toca nas telas fora da partida.
   useEffect(() => {
     if (room?.status === "playing") return;
     if (futScreen === "menu" || futScreen === "settings" || futScreen === "setup") {
@@ -976,11 +1180,12 @@ export function GameExperience({ game }: { game: GameId }) {
     }
   }, [futScreen, room]);
 
+  // Auto-rejoin quando o usuário abre um link ?room=XXXXXXXX.
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("room")?.toUpperCase() ?? "";
     if (!/^[A-Z0-9]{8}$/.test(requested)) return;
     const timer = setTimeout(async () => {
-      console.log(`[Game] Auto-joining room: ${requested}`);
+      console.info(`[FutBR:Room] Detectado link de sala ?room=${requested}`);
       setMode("online");
       setFutScreen("setup");
       setRoomCode(requested);
@@ -988,9 +1193,17 @@ export function GameExperience({ game }: { game: GameId }) {
       if (!saved) return;
       try {
         const { playerId: savedId, ownerToken: savedToken } = JSON.parse(saved) as { playerId: string; ownerToken?: string };
-        const response = await fetch(`/api/games/rooms/${requested}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, playerId: savedId, action: "join" }) });
-        const data = await readResponse<RoomResponse>(response);
-        console.log(`[Game] Rejoined room, isHost=${!!(savedToken)}`);
+        const response = await fetch(`/api/games/rooms/${requested}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ game, playerId: savedId, action: "heartbeat" }),
+        });
+        const data = await readResponse<RoomResponse>(response, `Rejoin heartbeat sala ${requested}`);
+        if (!data.room.players.some((p) => p.id === savedId)) {
+          sessionStorage.removeItem(`pedro-games:${game}:${requested}`);
+          return;
+        }
+        console.info(`[FutBR:Room] Sessão restaurada na sala ${requested} (host=${Boolean(savedToken)}).`);
         setPlayerId(savedId);
         setOwnerToken(savedToken ?? null);
         setRoom(data.room);
@@ -1004,7 +1217,7 @@ export function GameExperience({ game }: { game: GameId }) {
   const loadRooms = useCallback(async () => {
     try {
       const response = await fetch(`/api/games/rooms?game=${game}`, { cache: "no-store" });
-      const data = await readResponse<{ rooms: GameRoom[] }>(response);
+      const data = await readResponse<{ rooms: GameRoom[] }>(response, "GET /api/games/rooms");
       setRooms(data.rooms);
       setError("");
     } catch (cause) {
@@ -1013,309 +1226,651 @@ export function GameExperience({ game }: { game: GameId }) {
   }, [game]);
 
   useEffect(() => {
-    if (mode !== "online" || room) return;
+    if (mode !== "online" || room || futScreen !== "setup") return;
     const first = setTimeout(() => void loadRooms(), 0);
     const interval = setInterval(() => void loadRooms(), 5000);
-    return () => { clearTimeout(first); clearInterval(interval); };
-  }, [mode, room, loadRooms]);
+    return () => {
+      clearTimeout(first);
+      clearInterval(interval);
+    };
+  }, [mode, room, futScreen, loadRooms]);
 
+  // Heartbeat único: mais rápido no lobby (1,5s) e econômico durante o jogo (4s).
   const activeRoomId = room?.id;
   const waitingLobby = room?.status === "waiting";
   useEffect(() => {
     if (!activeRoomId || !playerId) return;
+    const intervalMs = waitingLobby ? 1500 : 4000;
     const interval = setInterval(async () => {
       try {
-        const response = await fetch(`/api/games/rooms/${activeRoomId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, playerId, action: "heartbeat" }) });
-        const data = await readResponse<RoomResponse>(response);
+        const response = await fetch(`/api/games/rooms/${activeRoomId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ game, playerId, action: "heartbeat" }),
+        });
+        if (response.status === 404) {
+          console.warn(`[FutBR:Room] Heartbeat retornou 404 — sala ${activeRoomId} encerrada.`);
+          setRoom(null);
+          setPlayerId(null);
+          setOwnerToken(null);
+          setError("A sala expirou ou foi encerrada.");
+          window.history.replaceState({}, "", gamePath);
+          return;
+        }
+        const data = await readResponse<RoomResponse>(response, `POST /rooms/${activeRoomId} (heartbeat)`);
         setRoom(data.room);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "Sala desconectada.");
       }
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [game, activeRoomId, playerId]);
-
-  // Lobby rápido: sem canal push, o elenco e o início chegam por sondagem.
-  useEffect(() => {
-    if (!activeRoomId || !playerId || !waitingLobby) return;
-    const interval = setInterval(async () => {
-      try {
-        const response = await fetch(`/api/games/rooms/${activeRoomId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, playerId, action: "heartbeat" }) });
-        const data = await readResponse<RoomResponse>(response);
-        setRoom(data.room);
-      } catch {
-        // o heartbeat principal trata a queda
-      }
-    }, 1500);
+    }, intervalMs);
     return () => clearInterval(interval);
   }, [game, activeRoomId, playerId, waitingLobby]);
 
   const createRoom = async () => {
-    if (name.trim().length < 2) { setError("Informe um nome com pelo menos dois caracteres."); return; }
-    setBusy(true); setError("");
+    if (name.trim().length < 2) {
+      setError("Informe um nome com pelo menos dois caracteres.");
+      return;
+    }
+    setBusy(true);
+    setError("");
     try {
-      sessionStorage.setItem("pedro-games-name", name.trim());
-      const response = await fetch("/api/games/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, name: name.trim() }) });
-      const data = await readResponse<RoomResponse>(response);
-      console.log(`[Game] Room created: ${data.room.id}, isHost=true`);
-      setRoom(data.room); setPlayerId(data.playerId ?? null); setOwnerToken(data.ownerToken ?? null);
-      if (data.playerId) sessionStorage.setItem(`pedro-games:${game}:${data.room.id}`, JSON.stringify({ playerId: data.playerId, ownerToken: data.ownerToken }));
+      updateName(name.trim());
+      const response = await fetch("/api/games/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ game, name: name.trim() }),
+      });
+      const data = await readResponse<RoomResponse>(response, "POST /api/games/rooms (create)");
+      console.info(`[FutBR:Room] Sala criada: ${data.room.id}, host=true`);
+      setRoom(data.room);
+      setPlayerId(data.playerId ?? null);
+      setOwnerToken(data.ownerToken ?? null);
+      if (data.playerId) {
+        sessionStorage.setItem(
+          `pedro-games:${game}:${data.room.id}`,
+          JSON.stringify({ playerId: data.playerId, ownerToken: data.ownerToken }),
+        );
+      }
       window.history.replaceState({}, "", `${gamePath}?room=${data.room.id}`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível criar a sala."); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível criar a sala.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const joinRoom = async (id: string) => {
-    if (name.trim().length < 2) { setError("Informe um nome com pelo menos dois caracteres."); return; }
-    setBusy(true); setError("");
+    const cleanId = id.trim().toUpperCase();
+    if (!/^[A-Z0-9]{8}$/.test(cleanId)) {
+      setError("O código da sala precisa ter 8 caracteres.");
+      return;
+    }
+    if (name.trim().length < 2) {
+      setError("Informe um nome com pelo menos dois caracteres.");
+      return;
+    }
+    setBusy(true);
+    setError("");
     try {
-      sessionStorage.setItem("pedro-games-name", name.trim());
+      updateName(name.trim());
       const freshId = crypto.randomUUID();
-      const response = await fetch(`/api/games/rooms/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, name: name.trim(), playerId: freshId, action: "join", team }) });
-      const data = await readResponse<RoomResponse>(response);
-      console.log(`[Game] Joined room: ${id}, isHost=false`);
-      setRoom(data.room); setPlayerId(data.player?.id ?? freshId); setOwnerToken(null);
+      const response = await fetch(`/api/games/rooms/${cleanId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ game, name: name.trim(), playerId: freshId, action: "join", team }),
+      });
+      const data = await readResponse<RoomResponse>(response, `POST /rooms/${cleanId} (join)`);
+      console.info(`[FutBR:Room] Entrou na sala ${cleanId}, time=${team}, host=false`);
+      setRoom(data.room);
+      setPlayerId(data.player?.id ?? freshId);
+      setOwnerToken(null);
       sessionStorage.setItem(`pedro-games:${game}:${data.room.id}`, JSON.stringify({ playerId: data.player?.id ?? freshId }));
       window.history.replaceState({}, "", `${gamePath}?room=${data.room.id}`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível entrar na sala."); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível entrar na sala.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const leaveRoom = async () => {
     if (room && playerId) {
-      await fetch(`/api/games/rooms/${room.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, playerId, ownerToken, action: "leave" }) }).catch(() => undefined);
+      console.info(`[FutBR:Room] Saindo da sala ${room.id}`);
+      await fetch(`/api/games/rooms/${room.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ game, playerId, ownerToken, action: "leave" }),
+      }).catch(() => undefined);
       sessionStorage.removeItem(`pedro-games:${game}:${room.id}`);
     }
     window.history.replaceState({}, "", gamePath);
-    setRoom(null); setPlayerId(null); setOwnerToken(null); void loadRooms();
+    setRoom(null);
+    setPlayerId(null);
+    setOwnerToken(null);
     setFutScreen("setup");
+    void loadRooms();
   };
 
   const startRoom = async () => {
     if (!room || !playerId || !ownerToken) return;
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     try {
-      const response = await fetch(`/api/games/rooms/${room.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ game, playerId, ownerToken, action: "start" }) });
-      const data = await readResponse<RoomResponse>(response);
-      console.log(`[Game] Room started, players=${data.room.players.length}`);
+      const response = await fetch(`/api/games/rooms/${room.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ game, playerId, ownerToken, action: "start" }),
+      });
+      const data = await readResponse<RoomResponse>(response, `POST /rooms/${room.id} (start)`);
+      console.info(`[FutBR:Room] Partida iniciada na sala ${room.id}, jogadores=${data.room.players.length}`);
       setRoom(data.room);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível iniciar a partida."); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível iniciar a partida.");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const onRoomUpdate = useCallback((updated: GameRoom | null) => {
-    setRoom(updated);
-    if (!updated) {
-      setPlayerId(null);
-      setOwnerToken(null);
-      setError("A sala expirou ou foi encerrada.");
-      window.history.replaceState({}, "", gamePath);
+  const copyRoomLink = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(`${location.origin}${gamePath}?room=${id}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Não foi possível copiar o link.");
     }
-  }, [gamePath]);
+  };
 
-  const max = 5;
-  // FutBR online: partida montada (dono iniciou ou convidado sincronizou)
-  // leva do pré-jogo ao campo sem estado extra.
+  const onRoomUpdate = useCallback(
+    (updated: GameRoom | null) => {
+      setRoom(updated);
+      if (!updated) {
+        setPlayerId(null);
+        setOwnerToken(null);
+        setError("A sala expirou ou foi encerrada.");
+        setFutScreen("setup");
+        window.history.replaceState({}, "", gamePath);
+      }
+    },
+    [gamePath],
+  );
+
+  const openSettings = (from: "menu" | "setup") => {
+    gameAudio.ensure();
+    setReturnScreen(from);
+    setFutScreen("settings");
+  };
+
+  const maxPerTeam = 5;
   const screen = futScreen === "setup" && mode === "online" && room?.status === "playing" ? "match" : futScreen;
   const showSetup = screen === "setup";
   const showMatch = screen === "match";
+  const activeBots: BotCounts = training ? { blue: 0, orange: 0, difficulty: "normal" } : bots;
+
+  const bluePlayers = room?.players.filter((p) => p.team === "blue") ?? [];
+  const orangePlayers = room?.players.filter((p) => p.team === "orange") ?? [];
+  const canStartRoom = bluePlayers.length > 0 && orangePlayers.length > 0;
+  const validName = name.trim().length >= 2;
+
   const exitMatch = () => {
     gameAudio.ensure();
     if (mode === "online" && room) void leaveRoom();
     else setFutScreen("setup");
   };
+
   return (
-    <main className="game-experience game-futbr shell">
-      {futScreen === "menu" && (
-        <div className="futbr-menu">
-          <span className="futbr-flag-lg" role="img" aria-label="Bandeira do Brasil"><Image src="/games/flags/4x3/br.svg" alt="" width={64} height={43} /></span>
-          <h2 className="futbr-logo">FutBR<span>.</span></h2>
-          <p>Drible, chute no clique e até cinco por equipe. Escolha como entrar em campo.</p>
-          <label className="futbr-name-row">Seu nome
-            <input value={name} maxLength={20} onChange={(event) => { setName(event.target.value); try { sessionStorage.setItem("pedro-games-name", event.target.value); } catch { /* sem storage */ } }} placeholder="Como quer ser chamado?" />
-          </label>
-          <div className="futbr-menu-buttons">
-            <button type="button" className="futbr-menu-primary" onClick={() => { gameAudio.play("ui"); setMode("bot"); setError(""); setFutScreen("setup"); }}>Jogar contra bots <ArrowRight size={16} /></button>
-            <button type="button" onClick={() => { gameAudio.ensure(); setMode("online"); setError(""); setFutScreen("setup"); }}>Jogar online <ArrowRight size={16} /></button>
-            <button type="button" onClick={() => { gameAudio.ensure(); setFutScreen("settings"); }}>Configurações</button>
+    <main className={`game-experience game-futbr shell${showMatch ? " is-match" : ""}`}>
+      {screen === "menu" && (
+        <div className="futbr-shell">
+          <div className="futbr-topbar">
+            <Link href="/games" className="futbr-ghost-link">
+              <ArrowLeft size={15} /> Voltar ao site
+            </Link>
+            <button type="button" className="futbr-ghost-link" onClick={() => openSettings("menu")}>
+              <Settings size={15} /> Opções
+            </button>
           </div>
+
+          <section className="futbr-menu">
+            <span className="futbr-flag-lg" role="img" aria-label="Bandeira do Brasil">
+              <Image src="/games/flags/4x3/br.svg" alt="" width={64} height={43} />
+            </span>
+            <h1 className="futbr-logo">FutBR<span>.</span></h1>
+            <p className="futbr-subtitle">Futebol brasileiro de arena: drible, carregue o chute e jogue até 5×5 contra bots ou online.</p>
+
+            <label className="futbr-name-row">
+              <span>Seu apelido em campo</span>
+              <input
+                value={name}
+                maxLength={20}
+                onChange={(event) => updateName(event.target.value)}
+                placeholder="Como quer ser chamado?"
+              />
+            </label>
+
+            <div className="futbr-mode-cards">
+              <button
+                type="button"
+                className="futbr-mode-card is-primary"
+                onClick={() => {
+                  gameAudio.play("ui");
+                  setMode("bot");
+                  setError("");
+                  setFutScreen("setup");
+                }}
+              >
+                <span className="futbr-mode-icon"><Swords size={20} /></span>
+                <span className="futbr-mode-copy">
+                  <strong>Partida local</strong>
+                  <small>Jogue contra bots ajustáveis ou no treino livre</small>
+                </span>
+                <ArrowRight size={18} />
+              </button>
+
+              <button
+                type="button"
+                className="futbr-mode-card"
+                onClick={() => {
+                  gameAudio.ensure();
+                  setMode("online");
+                  setError("");
+                  setFutScreen("setup");
+                }}
+              >
+                <span className="futbr-mode-icon"><Users size={20} /></span>
+                <span className="futbr-mode-copy">
+                  <strong>Multiplayer online</strong>
+                  <small>Crie uma sala pública ou entre com código</small>
+                </span>
+                <ArrowRight size={18} />
+              </button>
+            </div>
+          </section>
         </div>
       )}
 
-      {futScreen === "settings" && (
-        <div className="futbr-menu">
-          <h2 className="futbr-logo">Opções<span>.</span></h2>
-          <div className="futbr-settings">
-            <label>Volume do jogo
-              <span className="futbr-range-row">
-                <input type="range" min={0} max={100} value={Math.round(volume * 100)} onChange={(event) => { const next = Number(event.target.value) / 100; gameAudio.setVolume(next); setVolume(next); }} aria-label="Volume do jogo" />
-                <strong>{Math.round(volume * 100)}%</strong>
-              </span>
-            </label>
-            <label>Seu nome nas salas
-              <input value={name} maxLength={20} onChange={(event) => { setName(event.target.value); try { sessionStorage.setItem("pedro-games-name", event.target.value); } catch { /* sem storage */ } }} placeholder="Seu nome" />
-            </label>
-            <button type="button" onClick={() => { gameAudio.ensure(); gameAudio.testNarrations(); }}>Ouvir narrações (1 e 2)</button>
-            <button type="button" onClick={() => { gameAudio.ensure(); setFutScreen("menu"); }}><ArrowLeft size={15} /> Voltar ao menu</button>
+      {screen === "settings" && (
+        <div className="futbr-shell">
+          <div className="futbr-topbar">
+            <button type="button" className="futbr-ghost-link" onClick={() => setFutScreen(returnScreen)}>
+              <ArrowLeft size={15} /> Voltar
+            </button>
+            <span className="futbr-mini-brand">FutBR<span>.</span></span>
           </div>
+
+          <section className="futbr-menu futbr-settings-card">
+            <span className="game-overline">Preferências</span>
+            <h2 className="futbr-section-title">Áudio e perfil</h2>
+            <div className="futbr-settings">
+              <label>
+                Volume do jogo
+                <span className="futbr-range-row">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(volume * 100)}
+                    onChange={(event) => {
+                      const next = Number(event.target.value) / 100;
+                      gameAudio.setVolume(next);
+                      setVolume(next);
+                    }}
+                    aria-label="Volume do jogo"
+                  />
+                  <strong>{Math.round(volume * 100)}%</strong>
+                </span>
+              </label>
+
+              <label>
+                Seu apelido
+                <input
+                  value={name}
+                  maxLength={20}
+                  onChange={(event) => updateName(event.target.value)}
+                  placeholder="Como quer ser chamado?"
+                />
+              </label>
+
+              <div className="futbr-settings-actions">
+                <button type="button" className="game-secondary-button" onClick={() => { gameAudio.ensure(); gameAudio.testNarrations(); }}>
+                  <Volume2 size={15} /> Testar narrações
+                </button>
+                <button type="button" className="game-primary-button" onClick={() => setFutScreen(returnScreen)}>
+                  Salvar e voltar
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
       {showSetup && (
-        <>
-          <div className="game-mode-switch" role="tablist" aria-label="Modo de jogo">
-            <button role="tab" aria-selected={mode === "bot"} className={mode === "bot" ? "active" : ""} onClick={() => { if (room) void leaveRoom(); setMode("bot"); setError(""); }}>Versus bot</button>
-            <button role="tab" aria-selected={mode === "online"} className={mode === "online" ? "active" : ""} onClick={() => { setMode("online"); setError(""); }}>Salas online</button>
-          </div>
-          <div className="futbr-back-row"><button type="button" onClick={() => { if (room) void leaveRoom(); setFutScreen("menu"); }}><ArrowLeft size={15} /> Menu</button></div>
+        <div className="futbr-shell">
+          <div className="futbr-topbar">
+            <button
+              type="button"
+              className="futbr-ghost-link"
+              onClick={() => {
+                if (room) void leaveRoom();
+                setFutScreen("menu");
+              }}
+            >
+              <ArrowLeft size={15} /> Menu
+            </button>
 
-      {mode === "bot" ? (
+            <div className="game-mode-switch" role="tablist" aria-label="Modo de jogo">
+              <button
+                role="tab"
+                type="button"
+                aria-selected={mode === "bot"}
+                className={mode === "bot" ? "active" : ""}
+                onClick={() => {
+                  if (room) void leaveRoom();
+                  setMode("bot");
+                  setError("");
+                }}
+              >
+                Local
+              </button>
+              <button
+                role="tab"
+                type="button"
+                aria-selected={mode === "online"}
+                className={mode === "online" ? "active" : ""}
+                onClick={() => {
+                  setMode("online");
+                  setError("");
+                }}
+              >
+                Online
+              </button>
+            </div>
 
-        <div className="game-setup">
-          <div>
-            <span className="game-overline">Partida local</span>
-            <h2>{training ? "Treino livre" : "Monte as equipes"}</h2>
-            <p>{training ? "Sem bots: só você e a bola para testar a física. Tecla R recoloca a bola no centro." : "Escolha quantos bots entram em campo e o nível da IA."}</p>
+            <button type="button" className="futbr-ghost-link" onClick={() => openSettings("setup")}>
+              <Settings size={15} /> Opções
+            </button>
           </div>
-          <label className="check-field" style={{ marginBottom: 16 }}><input type="checkbox" checked={training} onChange={(event) => setTraining(event.target.checked)} /> Modo treino — sem bots, só física</label>
-          <div className="bot-counts">
-            {!training && (<>
-                <label>Aliados (0 a 4)
-                  <select value={bots.blue} onChange={(event) => setBots((value) => ({ ...value, blue: Number(event.target.value) }))}>
-                    {Array.from({ length: 5 }, (_, index) => <option key={index} value={index}>{index}</option>)}
-                  </select>
-                </label>
-                <label>Adversários (1 a 5)
-                  <select value={bots.orange} onChange={(event) => setBots((value) => ({ ...value, orange: Number(event.target.value) }))}>
-                    {Array.from({ length: 5 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}
-                  </select>
-                </label>
-            <label>Dificuldade dos bots
-              <select value={bots.difficulty ?? "normal"} onChange={(event) => setBots((value) => ({ ...value, difficulty: event.target.value as BotDifficulty }))}>
-                <option value="easy">Fácil</option>
-                <option value="normal">Normal</option>
-                <option value="hard">Difícil</option>
-              </select>
-            </label>
-            </>)}
-          </div>
-        </div>
-      ) : (
-        <div className="game-online-panel">
-          {!room ? (
-            <>
-              <div className="game-online-head">
+
+          {mode === "bot" ? (
+            <section className="futbr-panel">
+              <div className="futbr-panel-head">
+                <div>
+                  <span className="game-overline">Partida local</span>
+                  <h2>{training ? "Treino livre" : "Configurar partida"}</h2>
+                  <p>
+                    {training
+                      ? "Só você e a bola para praticar domínio, curvas e finalização. Aperte R para centralizar a bola."
+                      : `Formação atual: ${bots.blue + 1}×${bots.orange} · IA ${difficultyLabel[bots.difficulty ?? "normal"]}.`}
+                  </p>
+                </div>
+
+                <div className="futbr-segmented" role="group" aria-label="Tipo de partida local">
+                  <button type="button" className={!training ? "active" : ""} onClick={() => setTraining(false)}>
+                    Contra bots
+                  </button>
+                  <button type="button" className={training ? "active" : ""} onClick={() => setTraining(true)}>
+                    Treino livre
+                  </button>
+                </div>
+              </div>
+
+              {!training && (
+                <div className="futbr-bot-grid">
+                  <label className="futbr-field">
+                    <span>Aliados no seu time (0 a 4)</span>
+                    <select
+                      value={bots.blue}
+                      onChange={(event) => setBots((value) => ({ ...value, blue: Number(event.target.value) }))}
+                    >
+                      {Array.from({ length: 5 }, (_, index) => (
+                        <option key={index} value={index}>
+                          {index === 0 ? "Só você (0 bots)" : `${index} ${index === 1 ? "aliado" : "aliados"}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="futbr-field">
+                    <span>Adversários (1 a 5)</span>
+                    <select
+                      value={bots.orange}
+                      onChange={(event) => setBots((value) => ({ ...value, orange: Number(event.target.value) }))}
+                    >
+                      {Array.from({ length: 5 }, (_, index) => (
+                        <option key={index + 1} value={index + 1}>
+                          {index + 1} {index === 0 ? "adversário" : "adversários"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="futbr-field">
+                    <span>Dificuldade da IA</span>
+                    <div className="futbr-segmented" role="group" aria-label="Dificuldade da IA">
+                      {(["easy", "normal", "hard"] as const).map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          className={(bots.difficulty ?? "normal") === level ? "active" : ""}
+                          onClick={() => setBots((value) => ({ ...value, difficulty: level }))}
+                        >
+                          {difficultyLabel[level]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="futbr-panel-footer">
+                <button
+                  type="button"
+                  className="game-primary-button futbr-cta-wide"
+                  onClick={() => {
+                    gameAudio.ensure();
+                    setFutScreen("match");
+                  }}
+                >
+                  Entrar em campo <ArrowRight size={16} />
+                </button>
+              </div>
+            </section>
+          ) : !room ? (
+            <section className="futbr-panel">
+              <div className="futbr-panel-head">
                 <div>
                   <span className="game-overline">Salas públicas</span>
-                  <h2>Entre em campo.</h2>
-                  <p>Sem conta. Escolha um nome, crie uma sala ou entre em uma partida em andamento.</p>
+                  <h2>Multiplayer online</h2>
+                  <p>Crie uma sala para convidar amigos ou entre em uma partida aberta. Até 5 jogadores por equipe.</p>
                 </div>
-                <div className="game-online-controls">
-                  <label>Seu nome
-                    <input value={name} maxLength={20} onChange={(event) => setName(event.target.value)} placeholder="Nome" onKeyDown={(event) => { if (event.key === "Enter" && !busy && name.trim().length >= 2) void createRoom(); }} />
-                  </label>
-                  <label>Equipe ao entrar
-                    <select value={team} onChange={(event) => setTeam(event.target.value as GameTeam)}>
+                <div className="futbr-profile-chip">
+                  <span>Jogando como</span>
+                  <input
+                    value={name}
+                    maxLength={20}
+                    onChange={(event) => updateName(event.target.value)}
+                    placeholder="Digite seu nome…"
+                    aria-label="Seu nome nas salas"
+                  />
+                </div>
+              </div>
+
+              <div className="futbr-online-actions">
+                <div className="futbr-action-box">
+                  <strong>Nova sala</strong>
+                  <p>Você entra como dono na equipe Verde e inicia quando todos estiverem prontos.</p>
+                  <button
+                    type="button"
+                    className="game-primary-button"
+                    disabled={busy || !validName}
+                    onClick={() => void createRoom()}
+                  >
+                    Criar sala <ArrowRight size={15} />
+                  </button>
+                </div>
+
+                <div className="futbr-action-box">
+                  <strong>Entrar com código</strong>
+                  <div className="futbr-join-row">
+                    <input
+                      value={roomCode}
+                      maxLength={8}
+                      onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && roomCode.length === 8 && validName && !busy) void joinRoom(roomCode);
+                      }}
+                      placeholder="XXXXXXXX"
+                      aria-label="Código da sala"
+                    />
+                    <select value={team} onChange={(event) => setTeam(event.target.value as GameTeam)} aria-label="Equipe ao entrar">
                       <option value="blue">{teamNameCap("blue")}</option>
                       <option value="orange">{teamNameCap("orange")}</option>
                     </select>
-                  </label>
-                  <button type="button" className="game-primary-button" disabled={busy || name.trim().length < 2} onClick={() => void createRoom()}>Criar sala <ArrowRight size={15} /></button>
+                    <button
+                      type="button"
+                      className="game-secondary-button"
+                      disabled={busy || !validName || roomCode.length !== 8}
+                      onClick={() => void joinRoom(roomCode)}
+                    >
+                      Entrar
+                    </button>
+                  </div>
                 </div>
-              </div>
-
-              <div className="game-room-code-entry">
-                <label>Código da sala
-                  <input value={roomCode} maxLength={8} onChange={(event) => setRoomCode(event.target.value.toUpperCase())} placeholder="XXXXXXXX" />
-                </label>
-                <button type="button" className="button" onClick={() => { if (roomCode) void joinRoom(roomCode); }}>Entrar</button>
               </div>
 
               <div className="game-room-list-head">
-                <strong>Salas abertas</strong>
-                <button type="button" onClick={() => void loadRooms()}><RefreshCcw size={15} /> Atualizar</button>
+                <strong>Salas abertas ({rooms.length})</strong>
+                <button type="button" onClick={() => void loadRooms()}>
+                  <RefreshCcw size={14} /> Atualizar
+                </button>
               </div>
 
               <div className="game-room-list">
-                {rooms.length ? rooms.map((entry) => (
-                  <div className="game-room-card" key={entry.id}>
-                    <div>
-                      <span className="game-room-code">#{entry.id}</span>
-                      <strong>{entry.players[0]?.name ?? "Sala"}</strong>
-                      <small>{entry.players.length}/{max + max} jogadores</small>
+                {rooms.length ? (
+                  rooms.map((entry) => (
+                    <div className="game-room-card" key={entry.id}>
+                      <div>
+                        <span className="game-room-code">
+                          #{entry.id} · {entry.status === "playing" ? "Em andamento" : "Aguardando"}
+                        </span>
+                        <strong>{entry.players[0]?.name ?? "Sala pública"}</strong>
+                        <small>
+                          {entry.players.length}/{maxPerTeam * 2} jogadores
+                        </small>
+                      </div>
+                      <button type="button" disabled={busy || !validName} onClick={() => void joinRoom(entry.id)}>
+                        Entrar ({teamNameCap(team)})
+                      </button>
                     </div>
-                    <button type="button" onClick={() => void joinRoom(entry.id)}>Entrar</button>
-                  </div>
-                )) : <p className="game-empty-state">Nenhuma sala aberta no momento.</p>}
+                  ))
+                ) : (
+                  <p className="game-empty-state">Nenhuma sala aberta no momento. Crie uma nova acima para jogar.</p>
+                )}
               </div>
-            </>
+
+              {error && (
+                <p role="alert" className="game-error">
+                  {error}
+                </p>
+              )}
+            </section>
           ) : (
-            <div className="game-active-room">
+            <section className="futbr-panel">
               <div className="game-active-heading">
                 <div>
-                  <span className="game-overline">Sala pública</span>
+                  <span className="game-overline">Lobby da sala</span>
                   <h2>#{room.id}</h2>
-                  <p>{room.status === "waiting" ? "Aguardando o dono iniciar a partida." : "Partida em andamento."}</p>
+                  <p>{room.status === "waiting" ? "Compartilhe o link e aguarde pelo menos um jogador em cada lado." : "Partida em andamento."}</p>
                 </div>
                 <div className="game-room-actions">
-                  <button type="button" onClick={() => navigator.clipboard.writeText(`${location.origin}${gamePath}?room=${room.id}`)}><Copy size={15} /> Copiar link</button>
-                  <button type="button" onClick={() => void leaveRoom()} className="ghost">Sair</button>
+                  <button type="button" className="game-secondary-button" onClick={() => void copyRoomLink(room.id)}>
+                    {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Link copiado!" : "Copiar link"}
+                  </button>
+                  <button type="button" className="game-secondary-button" onClick={() => void leaveRoom()}>
+                    Sair da sala
+                  </button>
                 </div>
               </div>
 
               <div className="game-roster">
-                <div>
-                  <strong>Equipe {teamName("blue")}</strong>
-                  {room.players.filter((p) => p.team === "blue").map((p) => (
-                    <span key={p.id}>{p.name}{p.id === playerId ? " (você)" : ""}</span>
-                  ))}
+                <div className="is-green">
+                  <strong>
+                    Equipe {teamNameCap("blue")} ({bluePlayers.length}/{maxPerTeam})
+                  </strong>
+                  {bluePlayers.length ? (
+                    bluePlayers.map((p) => (
+                      <span key={p.id}>
+                        {p.name}
+                        {p.id === playerId ? " (você)" : ""}
+                        {p.id === room.ownerId ? " · dono" : ""}
+                      </span>
+                    ))
+                  ) : (
+                    <small>Nenhum jogador neste lado</small>
+                  )}
                 </div>
-                <div>
-                  <strong>Equipe {teamName("orange")}</strong>
-                  {room.players.filter((p) => p.team === "orange").map((p) => (
-                    <span key={p.id}>{p.name}{p.id === playerId ? " (você)" : ""}</span>
-                  ))}
+                <div className="is-yellow">
+                  <strong>
+                    Equipe {teamNameCap("orange")} ({orangePlayers.length}/{maxPerTeam})
+                  </strong>
+                  {orangePlayers.length ? (
+                    orangePlayers.map((p) => (
+                      <span key={p.id}>
+                        {p.name}
+                        {p.id === playerId ? " (você)" : ""}
+                        {p.id === room.ownerId ? " · dono" : ""}
+                      </span>
+                    ))
+                  ) : (
+                    <small>Nenhum jogador neste lado</small>
+                  )}
                 </div>
               </div>
 
-              {room.status === "waiting" && room.ownerId === playerId && ownerToken && (
+              {room.status === "waiting" && (
                 <div className="game-start-row">
-                  <span>{room.players.some((p) => p.team === "blue") && room.players.some((p) => p.team === "orange") ? "Tudo pronto para iniciar." : "Precisa de um jogador em cada lado."}</span>
-                  <button type="button" onClick={() => void startRoom()} className="button">Iniciar partida</button>
+                  {room.ownerId === playerId && ownerToken ? (
+                    <>
+                      <span>{canStartRoom ? "Equipes prontas para começar." : "Aguardando ao menos 1 jogador em cada equipe."}</span>
+                      <button
+                        type="button"
+                        disabled={busy || !canStartRoom}
+                        onClick={() => void startRoom()}
+                        className="game-primary-button"
+                      >
+                        Iniciar partida <ArrowRight size={15} />
+                      </button>
+                    </>
+                  ) : (
+                    <span>Aguardando o dono da sala iniciar a partida…</span>
+                  )}
                 </div>
               )}
-            </div>
+
+              {error && (
+                <p role="alert" className="game-error">
+                  {error}
+                </p>
+              )}
+            </section>
           )}
-          {error && <p role="alert" className="game-error">{error}</p>}
         </div>
-      )}
-      {mode === "bot" && (
-        <div className="futbr-start-row"><button type="button" className="game-primary-button" onClick={() => { gameAudio.ensure(); if (training) setBots({ blue: 0, orange: 0, difficulty: "normal" }); setFutScreen("match"); }}>Entrar em campo <ArrowRight size={16} /></button></div>
-      )}
-        </>
       )}
 
       {showMatch && (mode === "bot" || room) && (
-        <>
-          <div className="futbr-back-row"><button type="button" onClick={exitMatch}><ArrowLeft size={15} /> Sair da partida</button></div>
-          <GameCanvas
-            key={`${game}-${mode}-${bots.blue}-${bots.orange}-${bots.difficulty ?? "normal"}-${room?.id ?? "local"}`}
-            game={game}
-            mode={mode}
-            training={training}
-            bots={bots}
-            room={room}
-            playerId={playerId}
-            ownerToken={ownerToken}
-            onRoomUpdate={onRoomUpdate}
-          />
-        </>
+        <GameCanvas
+          key={`${game}-${mode}-${activeBots.blue}-${activeBots.orange}-${activeBots.difficulty ?? "normal"}-${room?.id ?? "local"}`}
+          game={game}
+          mode={mode}
+          training={training}
+          bots={activeBots}
+          room={room}
+          playerId={playerId}
+          ownerToken={ownerToken}
+          onRoomUpdate={onRoomUpdate}
+          onExit={exitMatch}
+        />
       )}
-
-      <div className="game-notes">
-        <div><Users size={19} /><span>Até cinco por equipe nas salas online</span></div>
-        <p>Todos preveem a partida a 60 fps e convergem pelo estado autoritativo do criador da sala, via UDP ou HTTP. O indicador mostra ping, SIM (física) e FPS (render): verde estável, amarelo atento, vermelho instável.</p>
-      </div>
     </main>
   );
 }
