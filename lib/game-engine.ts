@@ -879,8 +879,9 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   }
   const nx = dx / dist;
   const ny = dy / dist;
-  // Contato: o mais curto entre jogador → bola e o lado escolhido pela mira.
-  const direction = resolveKickDirection(player, ball, input.aimX, input.aimY);
+  // Jogadores humanos chutam exclusivamente na direção personagem → bola,
+  // sem influência do cursor. Bots continuam usando resolveKickDirection para passes/mira.
+  const direction = player.bot ? resolveKickDirection(player, ball, input.aimX, input.aimY) : null;
   const cx = direction?.x ?? nx;
   const cy = direction?.y ?? ny;
   const shotSpeed = PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * clamp(input.power, 0, 1);

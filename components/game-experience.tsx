@@ -6,10 +6,13 @@ import {
   ArrowRight,
   Check,
   Copy,
+  Hash,
   Maximize2,
   Minimize2,
+  Minus,
   Pause,
   Play,
+  Plus,
   RefreshCcw,
   Settings,
   Swords,
@@ -131,7 +134,6 @@ function GameCanvas({
 
   const chargingRef = useRef(false);
   const chargeStartedAtRef = useRef(0);
-  const pointerAimRef = useRef({ x: 0, y: 0, active: false });
   const remoteInputsRef = useRef<Record<string, GameInput>>({});
   const lastKicksRef = useRef<Record<string, number>>({});
   const targetRef = useRef<GameSnapshot | null>(null);
@@ -319,13 +321,9 @@ function GameCanvas({
     const meId = mode === "bot" ? "local" : playerId;
     const me = snapshot.players.find((actor) => actor.id === meId && !actor.bot);
     if (!me) return;
-    if (pointerAimRef.current.active) {
-      inputRef.current.aimX = Math.max(-4500, Math.min(4500, pointerAimRef.current.x));
-      inputRef.current.aimY = Math.max(-4500, Math.min(4500, pointerAimRef.current.y));
-    } else {
-      inputRef.current.aimX = Math.max(-4500, Math.min(4500, me.x + (me.team === "blue" ? 1 : -1) * 1000));
-      inputRef.current.aimY = 0;
-    }
+    // Direção do chute depende apenas da posição do personagem em relação à bola (sem influência do cursor).
+    inputRef.current.aimX = Math.max(-4500, Math.min(4500, snapshot.ball.x));
+    inputRef.current.aimY = Math.max(-4500, Math.min(4500, snapshot.ball.y));
     const heldFull = (performance.now() - chargeStartedAtRef.current) / 750 >= 1;
     if (heldFull && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       traumaRef.current = Math.max(traumaRef.current, 0.45);
@@ -924,13 +922,6 @@ function GameCanvas({
     };
   }, [game, mode, roomId, playerId, wsLive, resync]);
 
-  const aimAtPointer = (event: React.PointerEvent<SVGSVGElement>) => {
-    const point = rendererRef.current?.pointToField(event.clientX, event.clientY) ?? { x: 0, y: 0 };
-    pointerAimRef.current = { x: point.x, y: point.y, active: true };
-    inputRef.current.aimX = Math.max(-4500, Math.min(4500, point.x));
-    inputRef.current.aimY = Math.max(-4500, Math.min(4500, point.y));
-  };
-
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     event.currentTarget.focus();
     gameAudio.ensure();
@@ -939,13 +930,7 @@ function GameCanvas({
       return;
     }
     if (event.button !== 0) return;
-    aimAtPointer(event);
     beginCharge();
-  };
-
-  const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (event.pointerType !== "mouse" && event.buttons === 0) return;
-    aimAtPointer(event);
   };
 
   const onPointerUp = () => {
@@ -1065,7 +1050,6 @@ function GameCanvas({
           role="img"
           aria-label="FutBR: use WASD ou setas para mover, clique ou Espaço para carregar e soltar para finalizar, scroll para zoom e O para resetar o zoom"
           onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onContextMenu={(event) => event.preventDefault()}
@@ -1157,9 +1141,12 @@ export function GameExperience({ game }: { game: GameId }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [futScreen, setFutScreen] = useState<"menu" | "setup" | "match" | "settings">("menu");
   const [returnScreen, setReturnScreen] = useState<"menu" | "setup">("menu");
   const [volume, setVolume] = useState(() => gameAudio.getVolume());
+  const [audioMuted, setAudioMuted] = useState(() => gameAudio.isMuted());
+  const onlineNameInputRef = useRef<HTMLInputElement | null>(null);
   const gamePath = "/futbr";
 
   const updateName = (value: string) => {
@@ -1171,9 +1158,21 @@ export function GameExperience({ game }: { game: GameId }) {
     }
   };
 
+  // Para toda a música e áudio ambiente ao sair do FutBR.
+  useEffect(() => {
+    return () => {
+      gameAudio.stopMenu();
+      gameAudio.stopMatch();
+      gameAudio.stopStomps();
+    };
+  }, []);
+
   // Tema do menu toca nas telas fora da partida.
   useEffect(() => {
-    if (room?.status === "playing") return;
+    if (room?.status === "playing" || futScreen === "match") {
+      gameAudio.stopMenu();
+      return;
+    }
     if (futScreen === "menu" || futScreen === "settings" || futScreen === "setup") {
       gameAudio.preload();
       gameAudio.playMenu();
@@ -1381,6 +1380,16 @@ export function GameExperience({ game }: { game: GameId }) {
     }
   };
 
+  const copyRoomCode = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setError("Não foi possível copiar o código.");
+    }
+  };
+
   const onRoomUpdate = useCallback(
     (updated: GameRoom | null) => {
       setRoom(updated);
@@ -1502,18 +1511,48 @@ export function GameExperience({ game }: { game: GameId }) {
             <span className="game-overline">Preferências</span>
             <h2 className="futbr-section-title">Áudio e perfil</h2>
             <div className="futbr-settings">
-              <label>
-                Volume do jogo
+              <div className="futbr-toggle-row">
+                <div>
+                  <strong>Áudio do jogo</strong>
+                  <small>{audioMuted ? "Silenciado em menus e partidas" : "Música, torcida e efeitos ativos"}</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!audioMuted}
+                  className={`futbr-toggle${!audioMuted ? " is-on" : ""}`}
+                  onClick={() => {
+                    const nextMuted = !audioMuted;
+                    gameAudio.setMuted(nextMuted);
+                    setAudioMuted(nextMuted);
+                    if (!nextMuted) gameAudio.ensure();
+                  }}
+                >
+                  <span className="futbr-toggle-track">
+                    <span className="futbr-toggle-thumb" />
+                  </span>
+                  <span className="futbr-toggle-label">{audioMuted ? "OFF" : "ON"}</span>
+                </button>
+              </div>
+
+              <label className="futbr-field">
+                <span>Volume geral</span>
                 <span className="futbr-range-row">
                   <input
+                    className="futbr-range"
                     type="range"
                     min={0}
                     max={100}
                     value={Math.round(volume * 100)}
+                    style={{ "--range-pct": `${Math.round(volume * 100)}%` } as React.CSSProperties}
                     onChange={(event) => {
                       const next = Number(event.target.value) / 100;
                       gameAudio.setVolume(next);
                       setVolume(next);
+                      if (next > 0 && audioMuted) {
+                        gameAudio.setMuted(false);
+                        setAudioMuted(false);
+                      }
                     }}
                     aria-label="Volume do jogo"
                   />
@@ -1521,8 +1560,8 @@ export function GameExperience({ game }: { game: GameId }) {
                 </span>
               </label>
 
-              <label>
-                Seu apelido
+              <label className="futbr-field">
+                <span>Seu apelido</span>
                 <input
                   value={name}
                   maxLength={20}
@@ -1604,62 +1643,120 @@ export function GameExperience({ game }: { game: GameId }) {
                   </p>
                 </div>
 
-                <div className="futbr-segmented" role="group" aria-label="Tipo de partida local">
-                  <button type="button" className={!training ? "active" : ""} onClick={() => setTraining(false)}>
-                    Contra bots
-                  </button>
-                  <button type="button" className={training ? "active" : ""} onClick={() => setTraining(true)}>
-                    Treino livre
+                <div className="futbr-toggle-inline">
+                  <span>Treino livre</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={training}
+                    aria-label="Alternar modo treino livre"
+                    className={`futbr-toggle${training ? " is-on" : ""}`}
+                    onClick={() => setTraining((prev) => !prev)}
+                  >
+                    <span className="futbr-toggle-track">
+                      <span className="futbr-toggle-thumb" />
+                    </span>
+                    <span className="futbr-toggle-label">{training ? "ON" : "OFF"}</span>
                   </button>
                 </div>
               </div>
 
               {!training && (
-                <div className="futbr-bot-grid">
-                  <label className="futbr-field">
-                    <span>Aliados no seu time (0 a 4)</span>
-                    <select
-                      value={bots.blue}
-                      onChange={(event) => setBots((value) => ({ ...value, blue: Number(event.target.value) }))}
-                    >
-                      {Array.from({ length: 5 }, (_, index) => (
-                        <option key={index} value={index}>
-                          {index === 0 ? "Só você (0 bots)" : `${index} ${index === 1 ? "aliado" : "aliados"}`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="futbr-field">
-                    <span>Adversários (1 a 5)</span>
-                    <select
-                      value={bots.orange}
-                      onChange={(event) => setBots((value) => ({ ...value, orange: Number(event.target.value) }))}
-                    >
-                      {Array.from({ length: 5 }, (_, index) => (
-                        <option key={index + 1} value={index + 1}>
-                          {index + 1} {index === 0 ? "adversário" : "adversários"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div className="futbr-field">
-                    <span>Dificuldade da IA</span>
-                    <div className="futbr-segmented" role="group" aria-label="Dificuldade da IA">
-                      {(["easy", "normal", "hard"] as const).map((level) => (
-                        <button
-                          key={level}
-                          type="button"
-                          className={(bots.difficulty ?? "normal") === level ? "active" : ""}
-                          onClick={() => setBots((value) => ({ ...value, difficulty: level }))}
-                        >
-                          {difficultyLabel[level]}
-                        </button>
-                      ))}
+                <>
+                  <div className="futbr-presets">
+                    <span className="futbr-presets-label">Formação rápida</span>
+                    <div className="futbr-preset-pills" role="group" aria-label="Formações rápidas">
+                      {[
+                        { label: "1×1", blue: 0, orange: 1 },
+                        { label: "2×2", blue: 1, orange: 2 },
+                        { label: "3×3", blue: 2, orange: 3 },
+                        { label: "5×5", blue: 4, orange: 5 },
+                      ].map((preset) => {
+                        const active = bots.blue === preset.blue && bots.orange === preset.orange;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            className={`futbr-pill${active ? " is-active" : ""}`}
+                            onClick={() => setBots((value) => ({ ...value, blue: preset.blue, orange: preset.orange }))}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                </div>
+
+                  <div className="futbr-bot-grid">
+                    <div className="futbr-field">
+                      <span>Aliados no seu time</span>
+                      <div className="futbr-stepper" role="group" aria-label="Aliados no seu time">
+                        <button
+                          type="button"
+                          disabled={bots.blue <= 0}
+                          aria-label="Diminuir aliados"
+                          onClick={() => setBots((value) => ({ ...value, blue: Math.max(0, value.blue - 1) }))}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <div className="futbr-stepper-val">
+                          <strong>{bots.blue}</strong>
+                          <small>{bots.blue === 0 ? "só você" : bots.blue === 1 ? "bot aliado" : "bots aliados"}</small>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={bots.blue >= 4}
+                          aria-label="Aumentar aliados"
+                          onClick={() => setBots((value) => ({ ...value, blue: Math.min(4, value.blue + 1) }))}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="futbr-field">
+                      <span>Adversários</span>
+                      <div className="futbr-stepper" role="group" aria-label="Adversários">
+                        <button
+                          type="button"
+                          disabled={bots.orange <= 1}
+                          aria-label="Diminuir adversários"
+                          onClick={() => setBots((value) => ({ ...value, orange: Math.max(1, value.orange - 1) }))}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <div className="futbr-stepper-val">
+                          <strong>{bots.orange}</strong>
+                          <small>{bots.orange === 1 ? "adversário" : "adversários"}</small>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={bots.orange >= 5}
+                          aria-label="Aumentar adversários"
+                          onClick={() => setBots((value) => ({ ...value, orange: Math.min(5, value.orange + 1) }))}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="futbr-field">
+                      <span>Dificuldade da IA</span>
+                      <div className="futbr-segmented" role="group" aria-label="Dificuldade da IA">
+                        {(["easy", "normal", "hard"] as const).map((level) => (
+                          <button
+                            key={level}
+                            type="button"
+                            className={(bots.difficulty ?? "normal") === level ? "active" : ""}
+                            onClick={() => setBots((value) => ({ ...value, difficulty: level }))}
+                          >
+                            {difficultyLabel[level]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </>
               )}
 
               <div className="futbr-panel-footer">
@@ -1683,13 +1780,14 @@ export function GameExperience({ game }: { game: GameId }) {
                   <h2>Multiplayer online</h2>
                   <p>Crie uma sala para convidar amigos ou entre em uma partida aberta. Até 5 jogadores por equipe.</p>
                 </div>
-                <div className="futbr-profile-chip">
-                  <span>Jogando como</span>
+                <div className={`futbr-profile-chip${!validName ? " is-missing" : ""}`}>
+                  <span>Jogando como {!validName ? "· obrigatório" : ""}</span>
                   <input
+                    ref={onlineNameInputRef}
                     value={name}
                     maxLength={20}
                     onChange={(event) => updateName(event.target.value)}
-                    placeholder="Digite seu nome…"
+                    placeholder="Digite seu apelido…"
                     aria-label="Seu nome nas salas"
                   />
                 </div>
@@ -1702,15 +1800,23 @@ export function GameExperience({ game }: { game: GameId }) {
                   <button
                     type="button"
                     className="game-primary-button"
-                    disabled={busy || !validName}
-                    onClick={() => void createRoom()}
+                    disabled={busy}
+                    onClick={() => {
+                      if (!validName) {
+                        setError("Informe um apelido com pelo menos 2 caracteres para criar uma sala.");
+                        onlineNameInputRef.current?.focus();
+                        return;
+                      }
+                      void createRoom();
+                    }}
                   >
-                    Criar sala <ArrowRight size={15} />
+                    {busy ? "Criando sala…" : "Criar sala"} <ArrowRight size={15} />
                   </button>
                 </div>
 
                 <div className="futbr-action-box">
                   <strong>Entrar com código</strong>
+                  <p>Escolha seu time e informe o código de 8 caracteres da sala.</p>
                   <div className="futbr-join-row">
                     <input
                       value={roomCode}
@@ -1722,15 +1828,34 @@ export function GameExperience({ game }: { game: GameId }) {
                       placeholder="XXXXXXXX"
                       aria-label="Código da sala"
                     />
-                    <select value={team} onChange={(event) => setTeam(event.target.value as GameTeam)} aria-label="Equipe ao entrar">
-                      <option value="blue">{teamNameCap("blue")}</option>
-                      <option value="orange">{teamNameCap("orange")}</option>
-                    </select>
+                    <div className="futbr-team-switch" role="group" aria-label="Equipe ao entrar">
+                      <button
+                        type="button"
+                        className={team === "blue" ? "is-green active" : "is-green"}
+                        onClick={() => setTeam("blue")}
+                      >
+                        <i aria-hidden="true" /> {teamNameCap("blue")}
+                      </button>
+                      <button
+                        type="button"
+                        className={team === "orange" ? "is-yellow active" : "is-yellow"}
+                        onClick={() => setTeam("orange")}
+                      >
+                        <i aria-hidden="true" /> {teamNameCap("orange")}
+                      </button>
+                    </div>
                     <button
                       type="button"
                       className="game-secondary-button"
-                      disabled={busy || !validName || roomCode.length !== 8}
-                      onClick={() => void joinRoom(roomCode)}
+                      disabled={busy || roomCode.length !== 8}
+                      onClick={() => {
+                        if (!validName) {
+                          setError("Informe um apelido com pelo menos 2 caracteres para entrar na sala.");
+                          onlineNameInputRef.current?.focus();
+                          return;
+                        }
+                        void joinRoom(roomCode);
+                      }}
                     >
                       Entrar
                     </button>
@@ -1747,22 +1872,38 @@ export function GameExperience({ game }: { game: GameId }) {
 
               <div className="game-room-list">
                 {rooms.length ? (
-                  rooms.map((entry) => (
-                    <div className="game-room-card" key={entry.id}>
-                      <div>
-                        <span className="game-room-code">
-                          #{entry.id} · {entry.status === "playing" ? "Em andamento" : "Aguardando"}
-                        </span>
-                        <strong>{entry.players[0]?.name ?? "Sala pública"}</strong>
-                        <small>
-                          {entry.players.length}/{maxPerTeam * 2} jogadores
-                        </small>
+                  rooms.map((entry) => {
+                    const greenCount = entry.players.filter((p) => p.team === "blue").length;
+                    const yellowCount = entry.players.filter((p) => p.team === "orange").length;
+                    return (
+                      <div className="game-room-card" key={entry.id}>
+                        <div>
+                          <span className="game-room-code">
+                            #{entry.id} · {entry.status === "playing" ? "Em andamento" : "Aguardando"}
+                          </span>
+                          <strong>{entry.players[0]?.name ?? "Sala pública"}</strong>
+                          <small className="futbr-room-counts">
+                            <span>Verde {greenCount}/{maxPerTeam}</span>
+                            <span>Amarelo {yellowCount}/{maxPerTeam}</span>
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (!validName) {
+                              setError("Informe um apelido com pelo menos 2 caracteres para entrar na sala.");
+                              onlineNameInputRef.current?.focus();
+                              return;
+                            }
+                            void joinRoom(entry.id);
+                          }}
+                        >
+                          Entrar ({teamNameCap(team)})
+                        </button>
                       </div>
-                      <button type="button" disabled={busy || !validName} onClick={() => void joinRoom(entry.id)}>
-                        Entrar ({teamNameCap(team)})
-                      </button>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <p className="game-empty-state">Nenhuma sala aberta no momento. Crie uma nova acima para jogar.</p>
                 )}
@@ -1778,11 +1919,16 @@ export function GameExperience({ game }: { game: GameId }) {
             <section className="futbr-panel">
               <div className="game-active-heading">
                 <div>
-                  <span className="game-overline">Lobby da sala</span>
+                  <span className="game-overline">
+                    Lobby da sala · {room.status === "waiting" ? (canStartRoom ? "Pronto para iniciar" : "Aguardando jogadores") : "Em andamento"}
+                  </span>
                   <h2>#{room.id}</h2>
-                  <p>{room.status === "waiting" ? "Compartilhe o link e aguarde pelo menos um jogador em cada lado." : "Partida em andamento."}</p>
+                  <p>{room.status === "waiting" ? "Compartilhe o código ou o link e aguarde pelo menos um jogador em cada lado." : "Partida em andamento."}</p>
                 </div>
                 <div className="game-room-actions">
+                  <button type="button" className="game-secondary-button" onClick={() => void copyRoomCode(room.id)}>
+                    {copiedCode ? <Check size={14} /> : <Hash size={14} />} {copiedCode ? "Código copiado!" : "Copiar código"}
+                  </button>
                   <button type="button" className="game-secondary-button" onClick={() => void copyRoomLink(room.id)}>
                     {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Link copiado!" : "Copiar link"}
                   </button>
