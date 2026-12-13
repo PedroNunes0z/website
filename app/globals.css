@@ -425,7 +425,7 @@ img { max-width: 100%; }
 /* O artigo tem a sua própria barra, sem os links do header global: leitura
    primeiro. Fundo ASCII no topo, com o texto sentado por cima. */
 .article-page { position: relative; min-height: 80vh; padding-top: 76px; overflow: hidden; }
-.article-bg { position: absolute; top: 0; right: 0; left: 0; z-index: 0; height: min(720px, 88vh); opacity: 0.55; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, black 46%, transparent 96%); mask-image: linear-gradient(to bottom, black 46%, transparent 96%); }
+.article-bg { position: absolute; top: 64px; right: 0; left: 0; z-index: 0; height: clamp(340px, 48vh, 480px); opacity: 0.45; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, black 42%, transparent 98%); mask-image: linear-gradient(to bottom, black 42%, transparent 98%); }
 .article-bar { position: relative; z-index: 3; width: min(1180px, calc(100% - 48px)); min-height: 76px; margin-inline: auto; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid var(--line); }
 .article-bar-actions { display: flex; align-items: center; gap: 20px; }
 .article-back, .back-link { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 0.875rem; line-height: 1; transition: color 160ms var(--ease); }
@@ -1192,7 +1192,7 @@ img { max-width: 100%; }
   .footer-links { grid-template-columns: 1fr; }
   .footer-bottom { flex-direction: column; gap: 12px; }
   .page-hero h1 { font-size: clamp(2.25rem, 10.5vw, 3.25rem); }
-  .article-bg { top: 0; height: min(560px, 80vh); }
+  .article-bg { top: 64px; height: clamp(280px, 44vh, 380px); }
   .article-header-tags { margin-top: 0; }
   .article-header h1 { font-size: clamp(2.25rem, 10vw, 3.25rem); }
   .article-byline { align-items: flex-start; flex-direction: column; gap: 8px; }
@@ -1245,7 +1245,7 @@ img { max-width: 100%; }
 .ascii-top-stem { color: var(--sky); }
 
 /* Artigos relacionados ao final do artigo */
-.article-related { margin-top: 72px; padding-top: 48px; border-top: 1px solid var(--line); }
+.article-related { margin-top: 72px; padding-top: 48px; padding-bottom: clamp(64px, 8vw, 96px); border-top: 1px solid var(--line); }
 .article-related-head { margin-bottom: 28px; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .article-related-kicker { display: block; margin-bottom: 6px; color: var(--sky); font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .article-related-head h2 { margin: 0; font-family: var(--display); font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 500; letter-spacing: -0.025em; color: var(--white); }
