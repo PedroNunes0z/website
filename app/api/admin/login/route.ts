@@ -22,10 +22,14 @@ export async function POST(request: NextRequest) {
   const rateKey = `pedronunes:login:${address}`;
 
   if (redis) {
-    const attempts = await redis.incr(rateKey);
-    if (attempts === 1) await redis.expire(rateKey, 10 * 60);
-    if (attempts > 7) {
-      return NextResponse.json({ error: "Muitas tentativas. Aguarde alguns minutos." }, { status: 429 });
+    try {
+      const attempts = await redis.incr(rateKey);
+      if (attempts === 1) await redis.expire(rateKey, 10 * 60);
+      if (attempts > 7) {
+        return NextResponse.json({ error: "Muitas tentativas. Aguarde alguns minutos." }, { status: 429 });
+      }
+    } catch (error) {
+      console.warn("[admin/login] Redis indisponível no rate limit:", error instanceof Error ? error.message : error);
     }
   }
 
@@ -34,7 +38,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Senha inválida." }, { status: 401 });
   }
 
-  if (redis) await redis.del(rateKey);
+  if (redis) {
+    try {
+      await redis.del(rateKey);
+    } catch (error) {
+      console.warn("[admin/login] Redis indisponível ao limpar rate limit:", error instanceof Error ? error.message : error);
+    }
+  }
   const token = await createSessionToken();
   await setSessionCookie(token);
   return NextResponse.json({ ok: true });

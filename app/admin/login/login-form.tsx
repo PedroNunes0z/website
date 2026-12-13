@@ -15,21 +15,26 @@ export function LoginForm({ destination = "/admin" }: { destination?: string }) 
     setLoading(true);
     setError("");
 
-    const response = await fetch("/api/admin/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
-    });
-    const data = await response.json().catch(() => ({}));
+    try {
+      const response = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      setError(data.error ?? "Não foi possível entrar.");
+      if (!response.ok) {
+        setError(data.error ?? "Não foi possível entrar.");
+        setLoading(false);
+        return;
+      }
+
+      router.replace(destination.startsWith("/admin") ? destination : "/admin");
+      router.refresh();
+    } catch {
+      setError("Falha de conexão ao validar o acesso. Tente novamente.");
       setLoading(false);
-      return;
     }
-
-    router.replace(destination.startsWith("/admin") ? destination : "/admin");
-    router.refresh();
   }
 
   return (

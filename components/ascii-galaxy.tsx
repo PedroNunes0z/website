@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-type StarBand = "core" | "ember" | "gold" | "sky" | "cobalt" | "violet" | "ice" | "dust";
+type StarBand = "core" | "ember" | "gold" | "sky" | "cobalt" | "ice" | "dust";
 
 interface Star {
   radius: number;
@@ -16,7 +16,6 @@ interface Star {
   twinkleAmp: number;
   twinkleSpeed: number;
   twinklePhase: number;
-  isCore: boolean;
 }
 
 interface NebulaKnot {
@@ -31,15 +30,14 @@ interface NebulaKnot {
 const COLORS: Record<StarBand, string> = {
   core: "#fffaf0",
   ember: "#ff7b2e",
-  gold: "#ffbe6b",
+  gold: "#ffbe73",
   sky: "#38bdf8",
   cobalt: "#60a5fa",
-  violet: "#a78bfa",
-  ice: "#e0f2fe",
-  dust: "#94a3b8",
+  ice: "#dbeafe",
+  dust: "#8899ad",
 };
 
-// PRNG determinístico para a galáxia nascer sempre equilibrada e sem buracos
+// PRNG determinístico para a galáxia nascer sempre equilibrada e simétrica
 function mulberry32(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -57,130 +55,122 @@ function createGalaxyData() {
   const knots: NebulaKnot[] = [];
 
   const PRIMARY_ARMS = 2;
-  const TOTAL_ARMS = 4;
 
-  // 1) Anéis internos do núcleo: bem espaçados, velocidade angular uniforme
-  //    e sem twinkle rápido, eliminando completamente os flicks no centro.
+  // 1) Anéis internos do núcleo + ponte espiral contínua (sem flicker)
   const coreRings = [
-    { radius: 0.085, count: 10, glyphs: ["✦", "*", "+"], band: "core" as StarBand, size: 1.05 },
-    { radius: 0.145, count: 18, glyphs: ["*", "+", "·", "°"], band: "ember" as StarBand, size: 1.0 },
-    { radius: 0.21, count: 26, glyphs: ["+", "*", ":", "·"], band: "gold" as StarBand, size: 0.96 },
+    { radius: 0.085, count: 10, glyphs: ["✦", "*", "+"], band: "core" as StarBand, size: 1.04 },
+    { radius: 0.145, count: 18, glyphs: ["*", "+", "·"], band: "ember" as StarBand, size: 0.98 },
+    { radius: 0.205, count: 24, glyphs: ["+", "*", ":"], band: "gold" as StarBand, size: 0.95 },
   ];
 
   for (const ring of coreRings) {
     for (let i = 0; i < ring.count; i++) {
-      const jitterR = (rand() - 0.5) * 0.022;
-      const baseAngle = (i / ring.count) * Math.PI * 2 + (rand() - 0.5) * 0.14;
+      const jitterR = (rand() - 0.5) * 0.018;
+      const baseAngle = (i / ring.count) * Math.PI * 2 + (rand() - 0.5) * 0.1;
       stars.push({
         radius: ring.radius + jitterR,
         baseAngle,
-        speed: 0.12, // rotação rígida no núcleo evita colisões/strobe entre glifos
-        zOffset: (rand() - 0.5) * 0.018,
-        brightness: 0.78 + rand() * 0.2,
+        speed: 0.115, // velocidade angular rígida elimina sobreposição/flicker
+        zOffset: (rand() - 0.5) * 0.014,
+        brightness: 0.8 + rand() * 0.18,
         glyph: ring.glyphs[i % ring.glyphs.length],
         band: ring.band,
         sizeScale: ring.size,
-        twinkleAmp: 0, // núcleo 100% estável, sem piscar
+        twinkleAmp: 0,
         twinkleSpeed: 0,
         twinklePhase: 0,
-        isCore: true,
       });
     }
   }
 
-  // 2) Braços espirais vibrantes (2 principais densos + 2 secundários sutis)
-  const armGlyphsInner = ["*", "+", "x", "✦", ":"];
-  const armGlyphsMid = ["*", "+", ":", "·", "."];
-  const armGlyphsOuter = [":", "·", ".", "`", "+"];
+  // 2) Braços espirais coesos (2 principais bem definidos + 2 filamentos secundários)
+  const armGlyphsInner = ["*", "+", "x", ":"];
+  const armGlyphsMid = ["*", "+", ":", "·"];
+  const armGlyphsOuter = [":", "·", ".", "`"];
 
-  for (let i = 0; i < 620; i++) {
-    const isPrimary = i < 420;
-    const arm = isPrimary ? i % PRIMARY_ARMS : (i % (TOTAL_ARMS - PRIMARY_ARMS)) + PRIMARY_ARMS;
-    const t = Math.pow(rand(), isPrimary ? 0.76 : 0.9);
-    const radius = 0.19 + t * 0.85;
-    const spiralTwist = radius * 4.7;
-    const spreadBase = isPrimary ? 0.26 : 0.42;
-    // Distribuição gaussiana aproximada para concentrar brilho no eixo do braço
+  for (let i = 0; i < 640; i++) {
+    const isPrimary = i < 470;
+    const arm = i % PRIMARY_ARMS;
+    const t = Math.pow(rand(), isPrimary ? 0.74 : 0.92);
+    const radius = 0.15 + t * 0.85;
+    // Curva logarítmica suave que conecta o núcleo aos braços sem degrau
+    const spiralTwist = Math.pow(radius, 0.92) * 4.9;
     const gauss = (rand() + rand() + rand()) / 3 - 0.5;
-    const scatter = gauss * (spreadBase + t * 0.55) * 2.1;
+    const spreadBase = isPrimary ? 0.18 : 0.36;
+    const scatter = gauss * (spreadBase + t * 0.44) * 1.95;
     const armAngleOffset = isPrimary
       ? (arm * Math.PI * 2) / PRIMARY_ARMS
-      : ((arm - PRIMARY_ARMS) * Math.PI * 2) / PRIMARY_ARMS + Math.PI * 0.5;
+      : (arm * Math.PI * 2) / PRIMARY_ARMS + Math.PI * 0.5;
     const baseAngle = armAngleOffset + spiralTwist + scatter;
 
+    // Transição coesa: núcleo quente (laranja de forja) → meio dourado → braços ciano/azul-gelo
     let band: StarBand;
-    if (radius < 0.33) {
-      band = rand() < 0.62 ? "ember" : "gold";
-    } else if (radius < 0.54) {
+    if (radius < 0.32) {
+      band = rand() < 0.68 ? "ember" : "gold";
+    } else if (radius < 0.5) {
       const r = rand();
-      band = r < 0.35 ? "gold" : r < 0.78 ? "sky" : "ember";
+      band = r < 0.38 ? "gold" : r < 0.82 ? "sky" : "ember";
     } else if (radius < 0.78) {
       const r = rand();
-      band = r < 0.52 ? "sky" : r < 0.8 ? "cobalt" : r < 0.93 ? "violet" : "ice";
+      band = r < 0.62 ? "sky" : r < 0.88 ? "cobalt" : "ice";
     } else {
       const r = rand();
-      band = r < 0.38 ? "cobalt" : r < 0.66 ? "violet" : r < 0.86 ? "ice" : "dust";
+      band = r < 0.46 ? "cobalt" : r < 0.78 ? "ice" : "dust";
     }
 
-    const glyphPool = t < 0.32 ? armGlyphsInner : t < 0.68 ? armGlyphsMid : armGlyphsOuter;
-    const isHighlight = rand() < 0.08 && t > 0.15;
+    const glyphPool = t < 0.3 ? armGlyphsInner : t < 0.68 ? armGlyphsMid : armGlyphsOuter;
+    const isHighlight = isPrimary && rand() < 0.065 && t > 0.18 && t < 0.88;
+    // Atenuação suave perto da borda para evitar corte brusco
+    const edgeFade = radius > 0.85 ? Math.max(0.25, 1 - (radius - 0.85) / 0.22) : 1;
 
     stars.push({
       radius,
       baseAngle,
-      speed: 0.115 / (0.48 + radius * 0.65),
-      zOffset: (rand() - 0.5) * (0.065 * (1 - t * 0.35)),
-      brightness: isHighlight ? 0.96 : 0.42 + (1 - t * 0.42) * 0.54,
+      speed: 0.115 / (0.52 + radius * 0.58),
+      zOffset: (rand() - 0.5) * (0.048 * (1 - t * 0.35)),
+      brightness: (isHighlight ? 0.96 : 0.46 + (1 - t * 0.4) * 0.5) * edgeFade,
       glyph: isHighlight ? "✦" : glyphPool[Math.floor(rand() * glyphPool.length)],
-      band: isHighlight && t > 0.35 ? "ice" : band,
-      sizeScale: isHighlight ? 1.18 : 0.88 + rand() * 0.24,
-      twinkleAmp: isHighlight ? 0.16 : 0.08,
-      twinkleSpeed: 0.8 + rand() * 0.9,
+      band: isHighlight && t > 0.34 ? "ice" : band,
+      sizeScale: isHighlight ? 1.15 : 0.88 + rand() * 0.2,
+      twinkleAmp: isHighlight ? 0.14 : 0.06,
+      twinkleSpeed: 0.75 + rand() * 0.8,
       twinklePhase: rand() * Math.PI * 2,
-      isCore: false,
     });
   }
 
-  // 3) Poeira estelar de fundo (profundidade espacial)
-  const dustGlyphs = [".", "·", ":", "`"];
-  for (let i = 0; i < 150; i++) {
-    const r = rand();
+  // 3) Poeira estelar discreta de profundidade
+  const dustGlyphs = [".", "·", ":"];
+  for (let i = 0; i < 110; i++) {
     stars.push({
-      radius: 0.42 + rand() * 1.12,
+      radius: 0.48 + rand() * 0.92,
       baseAngle: rand() * Math.PI * 2,
-      speed: 0.012 + rand() * 0.018,
-      zOffset: (rand() - 0.5) * 0.58,
-      brightness: 0.18 + rand() * 0.32,
+      speed: 0.012 + rand() * 0.016,
+      zOffset: (rand() - 0.5) * 0.45,
+      brightness: 0.16 + rand() * 0.24,
       glyph: dustGlyphs[Math.floor(rand() * dustGlyphs.length)],
-      band: r < 0.35 ? "ice" : r < 0.55 ? "violet" : "dust",
-      sizeScale: 0.82,
-      twinkleAmp: 0.06,
-      twinkleSpeed: 0.6 + rand() * 0.6,
+      band: rand() < 0.42 ? "ice" : "dust",
+      sizeScale: 0.8,
+      twinkleAmp: 0.05,
+      twinkleSpeed: 0.6 + rand() * 0.5,
       twinklePhase: rand() * Math.PI * 2,
-      isCore: false,
     });
   }
 
-  // 4) Nós de nebulosa suaves que giram junto com os braços espirais
+  // 4) Nós de nebulosa alinhados exatamente ao eixo dos 2 braços principais
   for (let arm = 0; arm < PRIMARY_ARMS; arm++) {
-    const steps = 6;
+    const steps = 7;
     for (let s = 0; s < steps; s++) {
-      const t = (s + 0.5) / steps;
-      const radius = 0.22 + t * 0.62;
-      const baseAngle = (arm * Math.PI * 2) / PRIMARY_ARMS + radius * 4.7;
-      const color =
-        t < 0.34
-          ? "255, 132, 64"
-          : t < 0.68
-            ? "56, 189, 248"
-            : "139, 92, 246";
+      const t = (s + 0.4) / steps;
+      const radius = 0.18 + t * 0.64;
+      const baseAngle = (arm * Math.PI * 2) / PRIMARY_ARMS + Math.pow(radius, 0.92) * 4.9;
+      const color = t < 0.35 ? "255, 132, 64" : t < 0.75 ? "56, 189, 248" : "96, 165, 250";
       knots.push({
         radius,
         baseAngle,
-        speed: 0.115 / (0.48 + radius * 0.65),
-        size: 0.24 + t * 0.14,
+        speed: 0.115 / (0.52 + radius * 0.58),
+        size: 0.22 + t * 0.13,
         color,
-        alpha: t < 0.4 ? 0.15 : 0.12,
+        alpha: t < 0.38 ? 0.16 : 0.12,
       });
     }
   }
@@ -188,7 +178,13 @@ function createGalaxyData() {
   return { stars, knots };
 }
 
-export function AsciiGalaxy({ className = "" }: { className?: string }) {
+export function AsciiGalaxy({
+  className = "",
+  scrollInteractive = false,
+}: {
+  className?: string;
+  scrollInteractive?: boolean;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -200,6 +196,7 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
     const { stars, knots } = createGalaxyData();
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+    const scroll = { current: 0, target: 0 };
     let width = 0;
     let height = 0;
     let rafId = 0;
@@ -228,7 +225,16 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
     };
     window.addEventListener("pointermove", onMove, { passive: true });
 
-    // Buffers reutilizáveis para ordenação back-to-front sem alocar memória por frame
+    const onScroll = () => {
+      if (!scrollInteractive || reduceMotion) return;
+      const range = Math.max(420, window.innerHeight * 0.95);
+      scroll.target = Math.max(0, Math.min(1.4, window.scrollY / range));
+    };
+    if (scrollInteractive) {
+      onScroll();
+      window.addEventListener("scroll", onScroll, { passive: true });
+    }
+
     const projected = stars.map(() => ({
       sx: 0,
       sy: 0,
@@ -243,35 +249,41 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
       const time = reduceMotion ? 14 : now * 0.001;
       pointer.x += (pointer.tx - pointer.x) * 0.035;
       pointer.y += (pointer.ty - pointer.y) * 0.035;
+      scroll.current += (scroll.target - scroll.current) * 0.075;
+
+      const s = scrollInteractive && !reduceMotion ? scroll.current : 0;
 
       ctx.clearRect(0, 0, width, height);
 
+      // Parallax vertical suave + leve expansão conforme o usuário rola a página
       const cx = width * 0.5 + pointer.x * 10;
-      const cy = height * 0.5 + pointer.y * 8;
-      const scale = Math.min(width, height) * 0.45;
+      const cy = height * 0.5 + pointer.y * 8 - s * 26;
+      const scale = Math.min(width, height) * 0.44 * (1 + s * 0.14);
 
-      const tilt = 0.6 + pointer.y * 0.055;
-      const roll = -0.3 + pointer.x * 0.045;
+      // Inclinação 3D e giro reagem tanto ao ponteiro quanto ao scroll
+      const tilt = 0.58 + pointer.y * 0.05 + s * 0.42;
+      const roll = -0.3 + pointer.x * 0.045 + s * 0.26;
       const cosTilt = Math.cos(tilt);
       const sinTilt = Math.sin(tilt);
       const cosRoll = Math.cos(roll);
       const sinRoll = Math.sin(roll);
 
-      // 1) Halo cósmico de fundo + nós de nebulosa nos braços (glow suave, zero flicker)
+      // 1) Halo cósmico de fundo + nós de nebulosa dos braços
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
 
-      const outerHalo = ctx.createRadialGradient(cx, cy, scale * 0.06, cx, cy, scale * 1.15);
-      outerHalo.addColorStop(0, "rgba(255, 145, 77, 0.24)");
-      outerHalo.addColorStop(0.28, "rgba(56, 189, 248, 0.14)");
-      outerHalo.addColorStop(0.62, "rgba(139, 92, 246, 0.07)");
+      const outerHalo = ctx.createRadialGradient(cx, cy, scale * 0.05, cx, cy, scale * 1.08);
+      outerHalo.addColorStop(0, "rgba(255, 138, 68, 0.26)");
+      outerHalo.addColorStop(0.32, "rgba(56, 189, 248, 0.15)");
+      outerHalo.addColorStop(0.68, "rgba(96, 165, 250, 0.06)");
       outerHalo.addColorStop(1, "rgba(14, 13, 12, 0)");
       ctx.fillStyle = outerHalo;
       ctx.fillRect(0, 0, width, height);
 
       for (let i = 0; i < knots.length; i++) {
         const knot = knots[i];
-        const angle = knot.baseAngle - time * knot.speed;
+        const scrollSpin = s * (0.85 + 0.4 / (0.45 + knot.radius));
+        const angle = knot.baseAngle - time * knot.speed - scrollSpin;
         const gx = Math.cos(angle) * knot.radius;
         const gy = Math.sin(angle) * knot.radius;
         const px = gx;
@@ -293,11 +305,11 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
         ctx.fill();
       }
 
-      // Núcleo incandescente estável (sem glifos brigando no centro exato)
+      // Núcleo incandescente estável (zero flicker)
       const coreRadiant = ctx.createRadialGradient(cx, cy, 0, cx, cy, scale * 0.28);
-      coreRadiant.addColorStop(0, "rgba(255, 250, 240, 0.85)");
-      coreRadiant.addColorStop(0.18, "rgba(255, 190, 107, 0.52)");
-      coreRadiant.addColorStop(0.48, "rgba(255, 123, 46, 0.22)");
+      coreRadiant.addColorStop(0, "rgba(255, 250, 240, 0.88)");
+      coreRadiant.addColorStop(0.2, "rgba(255, 190, 115, 0.54)");
+      coreRadiant.addColorStop(0.5, "rgba(255, 123, 46, 0.22)");
       coreRadiant.addColorStop(1, "rgba(255, 123, 46, 0)");
       ctx.fillStyle = coreRadiant;
       ctx.beginPath();
@@ -306,14 +318,15 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
 
       ctx.restore();
 
-      // 2) Projeção 3D e ordenação por profundidade (back-to-front)
+      // 2) Projeção 3D + ordenação back-to-front
       const baseFont = Math.max(10, Math.min(14.5, scale / 22));
       for (let i = 0; i < stars.length; i++) {
         const star = stars[i];
         const p = projected[i];
         p.index = i;
 
-        const angle = star.baseAngle - time * star.speed;
+        const scrollSpin = s * (0.85 + 0.4 / (0.45 + star.radius));
+        const angle = star.baseAngle - time * star.speed - scrollSpin;
         const gx = Math.cos(angle) * star.radius;
         const gy = Math.sin(angle) * star.radius;
 
@@ -349,7 +362,7 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
 
       projected.sort((a, b) => a.depth - b.depth);
 
-      // 3) Renderização nítida dos caracteres ASCII
+      // 3) Renderização nítida dos glifos ASCII
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       let lastFontSize = -1;
@@ -366,11 +379,10 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
 
         ctx.globalAlpha = p.alpha;
         ctx.fillStyle = COLORS[star.band];
-        // Coordenadas arredondadas em 0.5px suavizam subpixel jitter nos glifos
         ctx.fillText(star.glyph, Math.round(p.sx * 2) * 0.5, Math.round(p.sy * 2) * 0.5);
       }
 
-      // Ponto estelar central cristalino e fixo
+      // Estrela central cristalina e fixa
       ctx.globalAlpha = 0.96;
       ctx.fillStyle = "#fffaf0";
       ctx.font = `700 ${Math.round(baseFont * 1.15)}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
@@ -387,9 +399,12 @@ export function AsciiGalaxy({ className = "" }: { className?: string }) {
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onMove);
+      if (scrollInteractive) {
+        window.removeEventListener("scroll", onScroll);
+      }
       observer.disconnect();
     };
-  }, []);
+  }, [scrollInteractive]);
 
   return <canvas ref={canvasRef} className={className} aria-hidden="true" />;
 }

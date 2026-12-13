@@ -58,7 +58,7 @@ export default async function AuthPage({ params, searchParams }: AuthPageProps) 
           <Link href="/" className="auth-form-brand" aria-label="Pedro Nunes, página inicial">
             Pedro Nunes<span>.</span>
           </Link>
-          <AuthForm redirectTo={safeRedirectPath(feedback) ?? null} />
+          <AuthForm initialMode={path} redirectTo={safeRedirectPath(feedback) ?? null} />
           <p className="auth-form-foot">
             <Link href={`/auth/${other}${feedback ? `?redirectTo=${encodeURIComponent(feedback)}` : ""}`}>
               {path === "sign-in" ? "Ainda não tem conta? Criar agora" : "Já tem conta? Entrar"}

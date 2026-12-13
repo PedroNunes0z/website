@@ -2,7 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { safeRedirectPath } from "@/lib/auth-links";
 import { authClient } from "@/lib/auth-client";
 
@@ -15,13 +15,17 @@ export function AuthCallback({ redirectTo }: { redirectTo: string | null }) {
   const next = safeRedirectPath(redirectTo) ?? "/";
   const { data, isPending, refetch } = authClient.useSession();
   const signedIn = Boolean(data?.user);
+  const retriedRef = useRef(false);
 
   useEffect(() => {
     if (signedIn) {
       router.replace(next);
       return;
     }
-    if (!isPending) void refetch?.();
+    if (!isPending && !retriedRef.current) {
+      retriedRef.current = true;
+      void refetch?.();
+    }
   }, [signedIn, isPending, next, refetch, router]);
 
   return (

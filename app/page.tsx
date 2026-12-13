@@ -105,7 +105,7 @@ export default async function Home() {
               </div>
             </div>
             <div className="hero-ascii-panel" aria-hidden="true">
-              <AsciiGalaxy className="hero-galaxy" />
+              <AsciiGalaxy className="hero-galaxy" scrollInteractive />
             </div>
           </div>
           <div className="hero-index" aria-hidden="true">

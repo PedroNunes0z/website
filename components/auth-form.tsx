@@ -53,9 +53,21 @@ function Providers({ next }: { next: string }) {
     try {
       // O cliente redireciona para o provedor; `callbackURL` é para onde o
       // Neon Auth devolve o leitor (a mesma página, já autenticada).
-      await authClient.signIn.social({ provider, callbackURL: absoluteUrl(next) });
-    } catch {
-      setError("Não foi possível abrir o provedor agora. Tente de novo em instantes.");
+      const result = await authClient.signIn.social({ provider, callbackURL: absoluteUrl(next) });
+      if (result?.error) {
+        setError(result.error.message || "Não foi possível abrir o provedor agora. Tente de novo em instantes.");
+        setPending(null);
+        return;
+      }
+      if (result?.data?.url) {
+        window.location.assign(result.data.url);
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "Não foi possível abrir o provedor agora. Tente de novo em instantes.",
+      );
       setPending(null);
     }
   };
@@ -73,7 +85,17 @@ function Providers({ next }: { next: string }) {
   );
 }
 
-function Credentials({ mode, setMode, next, onAuthenticated }: { mode: Mode; setMode: (mode: Mode) => void; next: string; onAuthenticated?: () => void }) {
+function Credentials({
+  mode,
+  setMode,
+  next,
+  onAuthenticated,
+}: {
+  mode: Mode;
+  setMode: (mode: Mode) => void;
+  next: string;
+  onAuthenticated: () => void;
+}) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -85,16 +107,15 @@ function Credentials({ mode, setMode, next, onAuthenticated }: { mode: Mode; set
     setPending(true);
     setError("");
     try {
-      const credentials = { email, password };
+      const credentials = { email: email.trim(), password };
       const result =
         mode === "sign-in"
           ? await authClient.signIn.email({ ...credentials, rememberMe: true })
           : await authClient.signUp.email({ ...credentials, name: name.trim() });
       if (result?.error) throw new Error(result.error.message || "Revise os dados e tente de novo.");
-      onAuthenticated?.();
+      onAuthenticated();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível agora. Tente em instantes.");
-    } finally {
       setPending(false);
     }
   };
@@ -147,15 +168,30 @@ function Credentials({ mode, setMode, next, onAuthenticated }: { mode: Mode; set
 interface AuthFormProps {
   /** `?redirectTo=` da página; ignorado se não for caminho interno. */
   redirectTo: string | null;
+  /** Aba inicial quando usado na rota `/auth/sign-in` ou `/auth/sign-up`. */
+  initialMode?: Mode;
   /** Na página do artigo o login acontece sem sair dali. */
   onAuthenticated?: () => void;
   compact?: boolean;
 }
 
-export function AuthForm({ redirectTo, onAuthenticated, compact = false }: AuthFormProps) {
-  const [mode, setMode] = useState<Mode>("sign-in");
+export function AuthForm({
+  redirectTo,
+  initialMode = "sign-in",
+  onAuthenticated,
+  compact = false,
+}: AuthFormProps) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const next = nextPath(redirectTo);
-  const handleAuthenticated = useCallback(() => onAuthenticated?.(), [onAuthenticated]);
+  const handleAuthenticated = useCallback(() => {
+    if (onAuthenticated) {
+      onAuthenticated();
+      return;
+    }
+    // Redirecionamento completo garante que a sessão recém-criada seja lida
+    // imediatamente tanto pela navbar quanto por páginas server-side (ex.: /perfil).
+    window.location.assign(next);
+  }, [next, onAuthenticated]);
 
   return (
     <div className={compact ? "auth-form auth-form-compact" : "auth-form"}>
