@@ -209,7 +209,6 @@ export function Header() {
                   >
                     <span className="mobile-drawer-index">0{index + 1}</span>
                     <span className="mobile-drawer-label">{link.label}</span>
-                    <ArrowUpRight size={15} className="mobile-drawer-arrow" aria-hidden="true" />
                   </Link>
                 );
               })}

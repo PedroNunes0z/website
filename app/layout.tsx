@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { SITE_URL } from "@/lib/site-url";
 import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import { AsciiBackToTop } from "@/components/ascii-back-to-top";
 import { NeonAuthProvider } from "@/components/neon-auth-provider";
 import { RouteTransitionLoader } from "@/components/route-transition-loader";
 import "highlight.js/styles/github-dark.css";
@@ -60,7 +61,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="pt-BR" className={`${spaceGrotesk.variable} ${jetBrainsMono.variable}`}>
-      <body><NeonAuthProvider><RouteTransitionLoader />{children}</NeonAuthProvider></body>
+      <body><NeonAuthProvider><RouteTransitionLoader />{children}<AsciiBackToTop /></NeonAuthProvider></body>
     </html>
   );
 }

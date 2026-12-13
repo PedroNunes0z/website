@@ -43,6 +43,26 @@ export async function getArticleBySlug(slug: string, includeDrafts = false) {
   return articles.find((article) => article.slug === slug) ?? null;
 }
 
+export function getRelatedArticles(current: Article, articles: Article[], limit = 3) {
+  const currentTags = new Set(current.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean));
+
+  return articles
+    .filter((item) => item.id !== current.id && item.slug !== current.slug)
+    .map((item) => {
+      const sharedTags = item.tags.reduce(
+        (count, tag) => count + (currentTags.has(tag.trim().toLowerCase()) ? 1 : 0),
+        0,
+      );
+      return { item, sharedTags };
+    })
+    .sort((a, b) => {
+      if (b.sharedTags !== a.sharedTags) return b.sharedTags - a.sharedTags;
+      return new Date(b.item.publishedAt).getTime() - new Date(a.item.publishedAt).getTime();
+    })
+    .slice(0, limit)
+    .map(({ item }) => item);
+}
+
 export async function saveArticle(payload: ArticlePayload) {
   const redis = getRedis();
   if (!redis) {
