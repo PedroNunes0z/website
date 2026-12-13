@@ -119,3 +119,97 @@ export async function saveRating(articleId: string, userId: string, rating: numb
   const saved = await safely("rating-set", () => redis.hset(ratingKey(articleId), { [userId]: rating }));
   return saved !== null;
 }
+
+export interface UserActivityComment extends StoredComment {
+  parentAuthorName?: string | null;
+  parentBody?: string | null;
+}
+
+export interface UserCommentActivity {
+  commentsMade: UserActivityComment[];
+  repliesReceived: UserActivityComment[];
+  ratingsGiven: Record<string, number>;
+}
+
+/**
+ * Busca os comentários feitos pelo usuário, as respostas que outros leitores
+ * deixaram nos comentários dele e as notas dadas nos artigos informados.
+ */
+export async function getUserCommentActivity(
+  userId: string,
+  articleIds: string[] = [],
+): Promise<UserCommentActivity> {
+  const myRows = await prisma.comment.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+
+  const myCommentIds = myRows.map((row) => row.id);
+  const myById = new Map(myRows.map((row) => [row.id, row]));
+
+  const parentIdsToLookup = Array.from(
+    new Set(
+      myRows
+        .map((row) => row.parentId)
+        .filter((id): id is string => Boolean(id) && !myById.has(id!)),
+    ),
+  );
+
+  const [replyRows, parentRows] = await Promise.all([
+    myCommentIds.length
+      ? prisma.comment.findMany({
+          where: {
+            parentId: { in: myCommentIds },
+            userId: { not: userId },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        })
+      : Promise.resolve([]),
+    parentIdsToLookup.length
+      ? prisma.comment.findMany({
+          where: { id: { in: parentIdsToLookup } },
+          select: { id: true, authorName: true, content: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const parentById = new Map(parentRows.map((row) => [row.id, row]));
+
+  const commentsMade: UserActivityComment[] = myRows.map((row) => {
+    const parent = row.parentId ? myById.get(row.parentId) ?? parentById.get(row.parentId) : null;
+    return {
+      ...toStored(row),
+      parentAuthorName: parent?.authorName ?? null,
+      parentBody: parent?.content ?? null,
+    };
+  });
+
+  const repliesReceived: UserActivityComment[] = replyRows.map((row) => {
+    const parent = row.parentId ? myById.get(row.parentId) : null;
+    return {
+      ...toStored(row),
+      parentAuthorName: parent?.authorName ?? null,
+      parentBody: parent?.content ?? null,
+    };
+  });
+
+  const ratingsGiven: Record<string, number> = {};
+  const redis = getReadRedis();
+  if (redis && articleIds.length > 0) {
+    const results = await Promise.all(
+      articleIds.map(async (articleId) => {
+        const value = await safely("user-rating", () => redis.hget<number | string>(ratingKey(articleId), userId));
+        return [articleId, Number(value)] as const;
+      }),
+    );
+    for (const [articleId, score] of results) {
+      if (Number.isInteger(score) && score >= 1 && score <= 5) {
+        ratingsGiven[articleId] = score;
+      }
+    }
+  }
+
+  return { commentsMade, repliesReceived, ratingsGiven };
+}
