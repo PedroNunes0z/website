@@ -18,7 +18,7 @@ import { Footer } from "@/components/footer";
 import { Header } from "@/components/header";
 import { SectionHeading } from "@/components/section-heading";
 import { AsciiField } from "@/components/ascii-field";
-import GradientASCII from "@/components/GradientASCII";
+import { AsciiGalaxy } from "@/components/ascii-galaxy";
 import { getArticles } from "@/lib/articles";
 import { getFeaturedProject } from "@/lib/projects";
 
@@ -105,29 +105,7 @@ export default async function Home() {
               </div>
             </div>
             <div className="hero-ascii-panel" aria-hidden="true">
-              <GradientASCII
-                colors={["#a63f08", "#ff8d4f", "#a5d8ff"]}
-                shape="eclipse"
-                characters=" 01"
-                cellSize={15}
-                density={0.8}
-                glyphOpacity={0.85}
-                glow={0.2}
-                depthOfField={0}
-                flicker={0.2}
-                softness={0.5}
-                scale={0.75}
-                flow={0.5}
-                speed={1}
-                gradientOpacity={0.9}
-                grain={0.08}
-                variation={7}
-                mouseInteraction
-                scrambleRadius={0.1}
-                clickEffect="wave"
-                intro
-                lightMode={false}
-              />
+              <AsciiGalaxy className="hero-galaxy" />
             </div>
           </div>
           <div className="hero-index" aria-hidden="true">
