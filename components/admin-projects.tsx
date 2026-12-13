@@ -1,8 +1,8 @@
 "use client";
 
-import { Plus, Save, Star, Trash2, Upload } from "lucide-react";
+import { Copy, Edit3, ExternalLink, Plus, Save, Star, Trash2, Upload } from "lucide-react";
 import Image from "next/image";
-import { ChangeEvent, useRef, useState } from "react";
+import { ChangeEvent, MouseEvent, useEffect, useRef, useState } from "react";
 import type { Project } from "@/lib/types";
 
 interface ProjectEditor {
@@ -12,6 +12,12 @@ interface ProjectEditor {
   url: string;
   image: string;
   featured: boolean;
+}
+
+interface ProjectContextMenu {
+  x: number;
+  y: number;
+  project: Project;
 }
 
 const blankProject = (): ProjectEditor => ({
@@ -40,7 +46,24 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
   );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [contextMenu, setContextMenu] = useState<ProjectContextMenu | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
 
   function update<K extends keyof ProjectEditor>(key: K, value: ProjectEditor[K]) {
     setEditor((current) => ({ ...current, [key]: value }));
@@ -54,13 +77,14 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
     }
   }
 
-  async function save() {
+  async function save(override?: ProjectEditor) {
+    const target = override ?? editor;
     setBusy(true);
     setMessage("");
     const response = await fetch("/api/admin/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(editor),
+      body: JSON.stringify(target),
     });
     const data = await response.json().catch(() => ({}));
     setBusy(false);
@@ -74,10 +98,10 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
     setMessage("Projeto salvo com sucesso.");
   }
 
-  async function remove() {
-    if (!editor.id || !window.confirm("Excluir este projeto de forma permanente?")) return;
+  async function removeProjectById(projectId: string) {
+    if (!window.confirm("Excluir este projeto de forma permanente?")) return;
     setBusy(true);
-    const response = await fetch(`/api/admin/projects/${editor.id}`, { method: "DELETE" });
+    const response = await fetch(`/api/admin/projects/${projectId}`, { method: "DELETE" });
     const data = await response.json().catch(() => ({}));
     setBusy(false);
     if (!response.ok) {
@@ -85,7 +109,9 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
       return;
     }
     await refreshProjects();
-    setEditor(blankProject());
+    if (editor.id === projectId) {
+      setEditor(blankProject());
+    }
     setMessage("Projeto excluído.");
   }
 
@@ -108,6 +134,30 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
     setMessage("Foto enviada.");
   }
 
+  function handleProjectContextMenu(event: MouseEvent<HTMLButtonElement>, project: Project) {
+    event.preventDefault();
+    const menuWidth = 210;
+    const menuHeight = 220;
+    const x = Math.min(event.clientX, window.innerWidth - menuWidth - 12);
+    const y = Math.min(event.clientY, window.innerHeight - menuHeight - 12);
+    setContextMenu({ x: Math.max(12, x), y: Math.max(12, y), project });
+  }
+
+  function duplicateProject(project: Project) {
+    const copy = projectToEditor(project);
+    setEditor({
+      ...copy,
+      id: undefined,
+      title: `${copy.title} (cópia)`,
+      featured: false,
+    });
+    setMessage("Cópia criada no editor. Clique em Salvar para gravar.");
+  }
+
+  async function toggleFeatured(project: Project) {
+    await save({ ...projectToEditor(project), featured: !project.featured });
+  }
+
   return (
     <div className="admin-layout">
       <aside className="admin-sidebar">
@@ -122,6 +172,8 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
               type="button"
               key={project.id}
               onClick={() => { setEditor(projectToEditor(project)); setMessage(""); }}
+              onContextMenu={(event) => handleProjectContextMenu(event, project)}
+              title="Clique para editar · Botão direito para opções"
             >
               <span className={project.featured ? "status-dot published" : "status-dot draft"} />
               <span><strong>{project.title}</strong><small>{project.featured ? "Principal" : "Projeto"}</small></span>
@@ -137,8 +189,8 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
             <strong>{editor.title || "Sem título"}</strong>
           </div>
           <div className="editor-actions">
-            {editor.id ? <button className="icon-button danger" type="button" onClick={remove} disabled={busy} aria-label="Excluir projeto"><Trash2 aria-hidden="true" /></button> : null}
-            <button className="button button-primary" type="button" onClick={save} disabled={busy}><Save aria-hidden="true" /> {busy ? "Aguarde" : "Salvar"}</button>
+            {editor.id ? <button className="icon-button danger" type="button" onClick={() => void removeProjectById(editor.id!)} disabled={busy} aria-label="Excluir projeto"><Trash2 aria-hidden="true" /></button> : null}
+            <button className="button button-primary" type="button" onClick={() => void save()} disabled={busy}><Save aria-hidden="true" /> {busy ? "Aguarde" : "Salvar"}</button>
           </div>
         </div>
 
@@ -156,10 +208,12 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
             <input type="url" value={editor.url} onChange={(event) => update("url", event.target.value)} placeholder="https://" />
           </label>
           <div className="field">
-            <label className="field-label" htmlFor="project-image-url">Foto de prévia (URL)</label>
-            <div className="editor-video-input" style={{ padding: 0, border: 0, background: "none" }}>
+            <label htmlFor="project-image-url">Foto de prévia (Link ou Upload)</label>
+            <div className="editor-inline-upload">
               <input id="project-image-url" type="url" value={editor.image} onChange={(event) => update("image", event.target.value)} placeholder="https://" />
-              <button type="button" onClick={() => fileInputRef.current?.click()} aria-label="Enviar foto de prévia"><Upload aria-hidden="true" /> Enviar</button>
+              <button type="button" onClick={() => fileInputRef.current?.click()} disabled={busy} aria-label="Enviar foto de prévia">
+                <Upload size={14} aria-hidden="true" /> Enviar
+              </button>
             </div>
             <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={uploadImage} hidden />
           </div>
@@ -169,6 +223,72 @@ export function AdminProjects({ initialProjects }: { initialProjects: Project[] 
           {editor.image ? <Image className="project-editor-preview" src={editor.image} alt="Prévia do projeto" width={800} height={450} /> : null}
         </div>
       </section>
+
+      {contextMenu && (
+        <div
+          className="admin-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          role="menu"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <span className="admin-context-label">{"//"} {contextMenu.project.title.slice(0, 22)}</span>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setEditor(projectToEditor(contextMenu.project));
+              setMessage("");
+              setContextMenu(null);
+            }}
+          >
+            <Edit3 size={14} /> Editar projeto
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              duplicateProject(contextMenu.project);
+              setContextMenu(null);
+            }}
+          >
+            <Copy size={14} /> Duplicar projeto
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void toggleFeatured(contextMenu.project);
+              setContextMenu(null);
+            }}
+          >
+            <Star size={14} /> {contextMenu.project.featured ? "Remover destaque" : "Definir como principal"}
+          </button>
+          {contextMenu.project.url && (
+            <a
+              role="menuitem"
+              href={contextMenu.project.url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setContextMenu(null)}
+            >
+              <ExternalLink size={14} /> Abrir projeto
+            </a>
+          )}
+          <div className="admin-context-divider" />
+          <button
+            type="button"
+            role="menuitem"
+            className="is-danger"
+            onClick={() => {
+              const id = contextMenu.project.id;
+              setContextMenu(null);
+              void removeProjectById(id);
+            }}
+          >
+            <Trash2 size={14} /> Excluir projeto
+          </button>
+        </div>
+      )}
     </div>
   );
 }

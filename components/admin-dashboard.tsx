@@ -1,28 +1,23 @@
 "use client";
 
 import {
-  Bold,
-  Code2,
+  Copy,
+  Edit3,
   ExternalLink,
-  FileImage,
-  Heading2,
-  Link2,
+  Eye,
   LogOut,
-  Monitor,
   Plus,
-  Quote,
   Save,
   Trash2,
   Upload,
-  Video,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, useRef, useState } from "react";
+import { ChangeEvent, MouseEvent, useEffect, useRef, useState } from "react";
 import { AdminProjects } from "@/components/admin-projects";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { TiptapEditor } from "@/components/tiptap-editor";
 import type { Article, ArticleStatus, Project } from "@/lib/types";
-import { getYouTubeEmbedUrl } from "@/lib/youtube";
 
 interface EditorState {
   id?: string;
@@ -37,6 +32,12 @@ interface EditorState {
   publishedAt: string;
 }
 
+interface SidebarContextMenu {
+  x: number;
+  y: number;
+  article: Article;
+}
+
 function toInputDate(value = new Date().toISOString()) {
   return value.slice(0, 16);
 }
@@ -45,7 +46,7 @@ const blankArticle = (): EditorState => ({
   title: "",
   slug: "",
   excerpt: "",
-  content: "## Comece por aqui\n\nEscreva o conteúdo do artigo em Markdown.",
+  content: "## Comece por aqui\n\nEscreva o conteúdo do artigo.",
   coverImage: "",
   tags: "",
   status: "draft",
@@ -71,17 +72,6 @@ function slugify(value: string) {
     .replace(/^-|-$/g, "");
 }
 
-const snippets = [
-  { label: "Título", icon: Heading2, before: "\n## Título da seção\n\n", after: "" },
-  { label: "Negrito", icon: Bold, before: "**", after: "**" },
-  { label: "Código", icon: Code2, before: "\n```ts\n", after: "\n```\n" },
-  { label: "Citação", icon: Quote, before: "\n> ", after: "\n" },
-  { label: "Link", icon: Link2, before: "[texto](https://exemplo.com)", after: "" },
-  { label: "Referência", icon: ExternalLink, before: "\n### Referências\n\n- [Título](https://exemplo.com)\n", after: "" },
-  { label: "Imagem", icon: FileImage, before: "\n![Descrição da imagem](https://exemplo.com/imagem.jpg)\n", after: "" },
-  { label: "Botão", icon: Monitor, before: "\n[Texto do botão](https://exemplo.com \"button\")\n", after: "" },
-];
-
 export function AdminDashboard({
   initialArticles,
   initialProjects,
@@ -96,14 +86,28 @@ export function AdminDashboard({
   const [editor, setEditor] = useState<EditorState>(
     initialArticles[0] ? articleToEditor(initialArticles[0]) : blankArticle(),
   );
-  const [preview, setPreview] = useState(false);
+  const [editorMode, setEditorMode] = useState<"visual" | "markdown" | "preview">("visual");
   const [tab, setTab] = useState<"articles" | "projects">("articles");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [showVideoInput, setShowVideoInput] = useState(false);
-  const [videoUrl, setVideoUrl] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [contextMenu, setContextMenu] = useState<SidebarContextMenu | null>(null);
+  const coverFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
 
   function update<K extends keyof EditorState>(key: K, value: EditorState[K]) {
     setEditor((current) => ({ ...current, [key]: value }));
@@ -117,19 +121,6 @@ export function AdminDashboard({
     }));
   }
 
-  function insertSnippet(before: string, after: string) {
-    const textarea = textareaRef.current;
-    const start = textarea?.selectionStart ?? editor.content.length;
-    const end = textarea?.selectionEnd ?? editor.content.length;
-    const selection = editor.content.slice(start, end);
-    const content = editor.content.slice(0, start) + before + selection + after + editor.content.slice(end);
-    update("content", content);
-    requestAnimationFrame(() => {
-      textarea?.focus();
-      textarea?.setSelectionRange(start + before.length, start + before.length + selection.length);
-    });
-  }
-
   async function refreshArticles() {
     const response = await fetch("/api/admin/articles");
     if (response.ok) {
@@ -138,16 +129,17 @@ export function AdminDashboard({
     }
   }
 
-  async function save() {
+  async function save(override?: EditorState) {
+    const target = override ?? editor;
     setBusy(true);
     setMessage("");
     const response = await fetch("/api/admin/articles", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        ...editor,
-        tags: editor.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
-        publishedAt: new Date(editor.publishedAt).toISOString(),
+        ...target,
+        tags: target.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+        publishedAt: new Date(target.publishedAt).toISOString(),
       }),
     });
     const data = await response.json().catch(() => ({}));
@@ -163,10 +155,10 @@ export function AdminDashboard({
     setMessage(data.article.status === "published" ? "Artigo publicado com sucesso." : "Rascunho salvo com sucesso.");
   }
 
-  async function remove() {
-    if (!editor.id || !window.confirm("Excluir este artigo de forma permanente?")) return;
+  async function removeArticleById(articleId: string) {
+    if (!window.confirm("Excluir este artigo de forma permanente?")) return;
     setBusy(true);
-    const response = await fetch(`/api/admin/articles/${editor.id}`, { method: "DELETE" });
+    const response = await fetch(`/api/admin/articles/${articleId}`, { method: "DELETE" });
     const data = await response.json().catch(() => ({}));
     setBusy(false);
     if (!response.ok) {
@@ -174,13 +166,13 @@ export function AdminDashboard({
       return;
     }
     await refreshArticles();
-    setEditor(blankArticle());
+    if (editor.id === articleId) {
+      setEditor(blankArticle());
+    }
     setMessage("Artigo excluído.");
   }
 
-  async function uploadImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  async function uploadFile(file: File): Promise<string | null> {
     setBusy(true);
     setMessage("Enviando imagem...");
     const form = new FormData();
@@ -188,31 +180,54 @@ export function AdminDashboard({
     const response = await fetch("/api/admin/upload", { method: "POST", body: form });
     const data = await response.json().catch(() => ({}));
     setBusy(false);
-    event.target.value = "";
     if (!response.ok) {
       setMessage(data.error ?? "Não foi possível enviar a imagem.");
-      return;
+      return null;
     }
-    insertSnippet(`\n![Descrição da imagem](${data.url})\n`, "");
-    setMessage("Imagem enviada e inserida no artigo.");
+    setMessage("Imagem enviada com sucesso.");
+    return typeof data.url === "string" ? data.url : null;
+  }
+
+  async function uploadCoverImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const url = await uploadFile(file);
+    if (url) update("coverImage", url);
+  }
+
+  function handleArticleContextMenu(event: MouseEvent<HTMLButtonElement>, article: Article) {
+    event.preventDefault();
+    const menuWidth = 210;
+    const menuHeight = 220;
+    const x = Math.min(event.clientX, window.innerWidth - menuWidth - 12);
+    const y = Math.min(event.clientY, window.innerHeight - menuHeight - 12);
+    setContextMenu({ x: Math.max(12, x), y: Math.max(12, y), article });
+  }
+
+  function duplicateArticle(article: Article) {
+    const copy = articleToEditor(article);
+    setEditor({
+      ...copy,
+      id: undefined,
+      title: `${copy.title} (cópia)`,
+      slug: `${copy.slug}-copia`,
+      status: "draft",
+      publishedAt: toInputDate(),
+    });
+    setMessage("Cópia criada no editor como rascunho. Clique em Salvar para gravar.");
+  }
+
+  async function toggleArticleStatus(article: Article) {
+    const nextStatus: ArticleStatus = article.status === "published" ? "draft" : "published";
+    const nextState: EditorState = { ...articleToEditor(article), status: nextStatus };
+    await save(nextState);
   }
 
   async function logout() {
     await fetch("/api/admin/logout", { method: "POST" });
     router.replace("/admin/login");
     router.refresh();
-  }
-
-  function insertVideo() {
-    const url = videoUrl.trim();
-    if (!getYouTubeEmbedUrl(url)) {
-      setMessage("Informe uma URL válida de vídeo do YouTube.");
-      return;
-    }
-    insertSnippet(`\n[Vídeo do YouTube](${url} "youtube")\n`, "");
-    setVideoUrl("");
-    setShowVideoInput(false);
-    setMessage("Vídeo inserido no artigo.");
   }
 
   return (
@@ -252,6 +267,8 @@ export function AdminDashboard({
                 type="button"
                 key={article.id}
                 onClick={() => { setEditor(articleToEditor(article)); setMessage(""); }}
+                onContextMenu={(event) => handleArticleContextMenu(event, article)}
+                title="Clique para editar · Botão direito para opções"
               >
                 <span className={`status-dot ${article.status}`} />
                 <span><strong>{article.title}</strong><small>{article.status === "published" ? "Publicado" : "Rascunho"}</small></span>
@@ -267,8 +284,8 @@ export function AdminDashboard({
               <strong>{editor.title || "Sem título"}</strong>
             </div>
             <div className="editor-actions">
-              {editor.id ? <button className="icon-button danger" type="button" onClick={remove} disabled={busy} aria-label="Excluir artigo"><Trash2 aria-hidden="true" /></button> : null}
-              <button className="button button-primary" type="button" onClick={save} disabled={busy}><Save aria-hidden="true" /> {busy ? "Aguarde" : "Salvar"}</button>
+              {editor.id ? <button className="icon-button danger" type="button" onClick={() => void removeArticleById(editor.id!)} disabled={busy} aria-label="Excluir artigo"><Trash2 aria-hidden="true" /></button> : null}
+              <button className="button button-primary" type="button" onClick={() => void save()} disabled={busy}><Save aria-hidden="true" /> {busy ? "Aguarde" : "Salvar"}</button>
             </div>
           </div>
 
@@ -291,9 +308,16 @@ export function AdminDashboard({
             <label className="field">Tags, separadas por vírgula
               <input value={editor.tags} onChange={(event) => update("tags", event.target.value)} placeholder="Next.js, Arquitetura" />
             </label>
-            <label className="field">URL da capa
-              <input type="url" value={editor.coverImage} onChange={(event) => update("coverImage", event.target.value)} placeholder="https://" />
-            </label>
+            <div className="field">
+              <label htmlFor="article-cover-url">Capa do artigo (Link ou Upload)</label>
+              <div className="editor-inline-upload">
+                <input id="article-cover-url" type="url" value={editor.coverImage} onChange={(event) => update("coverImage", event.target.value)} placeholder="https://" />
+                <button type="button" onClick={() => coverFileInputRef.current?.click()} disabled={busy} aria-label="Enviar imagem de capa">
+                  <Upload size={14} aria-hidden="true" /> Enviar
+                </button>
+              </div>
+              <input ref={coverFileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={uploadCoverImage} hidden />
+            </div>
             <div className="field field-inline">
               <label>Status
                 <select value={editor.status} onChange={(event) => update("status", event.target.value as ArticleStatus)}>
@@ -308,27 +332,101 @@ export function AdminDashboard({
           <div className="markdown-editor">
             <div className="editor-tabs">
               <div>
-                <button className={!preview ? "active" : ""} type="button" onClick={() => setPreview(false)}>Markdown</button>
-                <button className={preview ? "active" : ""} type="button" onClick={() => setPreview(true)}>Prévia</button>
+                <button className={editorMode === "visual" ? "active" : ""} type="button" onClick={() => setEditorMode("visual")}>Editor visual</button>
+                <button className={editorMode === "preview" ? "active" : ""} type="button" onClick={() => setEditorMode("preview")}>Prévia</button>
+                <button className={editorMode === "markdown" ? "active" : ""} type="button" onClick={() => setEditorMode("markdown")}>Markdown</button>
               </div>
-              <div className="markdown-toolbar" aria-label="Ferramentas de Markdown">
-                {snippets.map(({ label, icon: Icon, before, after }) => (
-                  <button type="button" key={label} title={label} aria-label={label} onClick={() => insertSnippet(before, after)}><Icon aria-hidden="true" /></button>
-                ))}
-                <button type="button" title="Vídeo do YouTube" aria-label="Vídeo do YouTube" aria-expanded={showVideoInput} onClick={() => setShowVideoInput((value) => !value)}><Video aria-hidden="true" /></button>
-                <button type="button" title="Enviar imagem" aria-label="Enviar imagem" onClick={() => fileInputRef.current?.click()}><Upload aria-hidden="true" /></button>
-                <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={uploadImage} hidden />
-              </div>
+              <span className="editor-hint">Botão direito no editor para ações rápidas</span>
             </div>
-            {showVideoInput && <div className="editor-video-input"><label htmlFor="youtube-url">URL do vídeo do YouTube</label><input id="youtube-url" type="url" value={videoUrl} onChange={(event) => setVideoUrl(event.target.value)} placeholder="https://www.youtube.com/watch?v=..." onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); insertVideo(); } }} /><button type="button" onClick={insertVideo}>Inserir vídeo</button></div>}
-            {preview ? (
+
+            {editorMode === "visual" && (
+              <TiptapEditor
+                value={editor.content}
+                onChange={(md) => update("content", md)}
+                onUploadImage={uploadFile}
+                onStatusMessage={setMessage}
+              />
+            )}
+            {editorMode === "preview" && (
               <div className="editor-preview"><MarkdownRenderer content={editor.content} /></div>
-            ) : (
-              <textarea ref={textareaRef} className="markdown-textarea" value={editor.content} onChange={(event) => update("content", event.target.value)} spellCheck="true" />
+            )}
+            {editorMode === "markdown" && (
+              <textarea
+                className="markdown-textarea"
+                value={editor.content}
+                onChange={(event) => update("content", event.target.value)}
+                spellCheck="true"
+              />
             )}
           </div>
         </section>
       </div>
+      )}
+
+      {contextMenu && (
+        <div
+          className="admin-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          role="menu"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <span className="admin-context-label">{"//"} {contextMenu.article.title.slice(0, 22)}</span>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setEditor(articleToEditor(contextMenu.article));
+              setMessage("");
+              setContextMenu(null);
+            }}
+          >
+            <Edit3 size={14} /> Editar artigo
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              duplicateArticle(contextMenu.article);
+              setContextMenu(null);
+            }}
+          >
+            <Copy size={14} /> Duplicar como rascunho
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void toggleArticleStatus(contextMenu.article);
+              setContextMenu(null);
+            }}
+          >
+            <Eye size={14} /> {contextMenu.article.status === "published" ? "Mover para rascunho" : "Publicar agora"}
+          </button>
+          {contextMenu.article.status === "published" && (
+            <a
+              role="menuitem"
+              href={`/artigos/${contextMenu.article.slug}`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setContextMenu(null)}
+            >
+              <ExternalLink size={14} /> Abrir no site
+            </a>
+          )}
+          <div className="admin-context-divider" />
+          <button
+            type="button"
+            role="menuitem"
+            className="is-danger"
+            onClick={() => {
+              const id = contextMenu.article.id;
+              setContextMenu(null);
+              void removeArticleById(id);
+            }}
+          >
+            <Trash2 size={14} /> Excluir artigo
+          </button>
+        </div>
       )}
     </main>
   );
