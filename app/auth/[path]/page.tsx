@@ -3,21 +3,34 @@ import { AuthForm } from "@/components/auth-form";
 import { AuthCallback } from "@/components/auth-callback";
 import { isAuthPath, safeRedirectPath } from "@/lib/auth-links";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 type AuthPageProps = {
   params: Promise<{ path: string }>;
-  searchParams: Promise<{ redirectTo?: string | string[] }>;
+  searchParams: Promise<{
+    redirectTo?: string | string[];
+    error?: string | string[];
+    error_description?: string | string[];
+  }>;
 };
 
 export const dynamic = "force-dynamic";
 
 export default async function AuthPage({ params, searchParams }: AuthPageProps) {
   const { path } = await params;
-  const { redirectTo } = await searchParams;
+  const { redirectTo, error } = await searchParams;
   const feedback = Array.isArray(redirectTo) ? redirectTo[0] : redirectTo;
+  const authError = Array.isArray(error) ? error[0] : error;
 
-  if (path === "callback") return <AuthCallback redirectTo={feedback ?? null} />;
+  if (path === "callback") {
+    if (authError) {
+      const qs = new URLSearchParams({ error: authError });
+      const safe = safeRedirectPath(feedback);
+      if (safe) qs.set("redirectTo", safe);
+      redirect(`/auth/sign-in?${qs.toString()}`);
+    }
+    return <AuthCallback redirectTo={feedback ?? null} />;
+  }
   if (!isAuthPath(path)) notFound();
 
   const other = path === "sign-in" ? "sign-up" : "sign-in";
@@ -58,7 +71,11 @@ export default async function AuthPage({ params, searchParams }: AuthPageProps) 
           <Link href="/" className="auth-form-brand" aria-label="Pedro Nunes, página inicial">
             Pedro Nunes<span>.</span>
           </Link>
-          <AuthForm initialMode={path} redirectTo={safeRedirectPath(feedback) ?? null} />
+          <AuthForm
+            initialMode={path}
+            redirectTo={safeRedirectPath(feedback) ?? null}
+            initialError={authError ?? null}
+          />
           <p className="auth-form-foot">
             <Link href={`/auth/${other}${feedback ? `?redirectTo=${encodeURIComponent(feedback)}` : ""}`}>
               {path === "sign-in" ? "Ainda não tem conta? Criar agora" : "Já tem conta? Entrar"}

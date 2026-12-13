@@ -58,7 +58,7 @@ function createGalaxyData() {
 
   // 1) Anéis internos do núcleo + ponte espiral contínua (sem flicker)
   const coreRings = [
-    { radius: 0.085, count: 10, glyphs: ["✦", "*", "+"], band: "core" as StarBand, size: 1.04 },
+    { radius: 0.085, count: 10, glyphs: ["*", "+", "·"], band: "core" as StarBand, size: 1.04 },
     { radius: 0.145, count: 18, glyphs: ["*", "+", "·"], band: "ember" as StarBand, size: 0.98 },
     { radius: 0.205, count: 24, glyphs: ["+", "*", ":"], band: "gold" as StarBand, size: 0.95 },
   ];
@@ -129,7 +129,7 @@ function createGalaxyData() {
       speed: 0.115 / (0.52 + radius * 0.58),
       zOffset: (rand() - 0.5) * (0.048 * (1 - t * 0.35)),
       brightness: (isHighlight ? 0.96 : 0.46 + (1 - t * 0.4) * 0.5) * edgeFade,
-      glyph: isHighlight ? "✦" : glyphPool[Math.floor(rand() * glyphPool.length)],
+      glyph: isHighlight ? "*" : glyphPool[Math.floor(rand() * glyphPool.length)],
       band: isHighlight && t > 0.34 ? "ice" : band,
       sizeScale: isHighlight ? 1.15 : 0.88 + rand() * 0.2,
       twinkleAmp: isHighlight ? 0.14 : 0.06,
@@ -386,7 +386,7 @@ export function AsciiGalaxy({
       ctx.globalAlpha = 0.96;
       ctx.fillStyle = "#fffaf0";
       ctx.font = `700 ${Math.round(baseFont * 1.15)}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
-      ctx.fillText("✦", cx, cy);
+      ctx.fillText("*", cx, cy);
 
       ctx.globalAlpha = 1;
       if (!reduceMotion) {

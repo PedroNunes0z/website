@@ -43,17 +43,40 @@ function absoluteUrl(path: string) {
   return new URL(path, window.location.origin).toString();
 }
 
-function Providers({ next }: { next: string }) {
+const OAUTH_ERRORS: Record<string, string> = {
+  account_not_linked:
+    "Já existe uma conta com este e-mail usando outro método (e-mail/senha, Google ou GitHub). Entre com o método original e depois vincule o outro provedor nas configurações da conta.",
+  access_denied: "Login cancelado no provedor. Tente novamente quando quiser.",
+  email_not_found: "O provedor não retornou um e-mail válido para concluir o login.",
+  unable_to_link_account: "Não foi possível vincular esta conta ao provedor selecionado.",
+  state_mismatch: "A sessão de login expirou durante o redirecionamento. Tente novamente.",
+};
+
+function formatAuthError(code: string | null | undefined) {
+  if (!code) return "";
+  const normalized = code.trim().toLowerCase();
+  return (
+    OAUTH_ERRORS[normalized] ??
+    `Não foi possível concluir o login (${code}). Tente novamente ou entre com e-mail e senha.`
+  );
+}
+
+function Providers({ next, initialError }: { next: string; initialError?: string | null }) {
   const [pending, setPending] = useState<Provider | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => formatAuthError(initialError));
 
   const connect = async (provider: Provider) => {
     setPending(provider);
     setError("");
     try {
       // O cliente redireciona para o provedor; `callbackURL` é para onde o
-      // Neon Auth devolve o leitor (a mesma página, já autenticada).
-      const result = await authClient.signIn.social({ provider, callbackURL: absoluteUrl(next) });
+      // Neon Auth devolve o leitor já autenticado, e `errorCallbackURL` traz
+      // erros como `account_not_linked` de volta para a tela de login.
+      const result = await authClient.signIn.social({
+        provider,
+        callbackURL: absoluteUrl(next),
+        errorCallbackURL: absoluteUrl(switchHref("sign-in", next)),
+      });
       if (result?.error) {
         setError(result.error.message || "Não foi possível abrir o provedor agora. Tente de novo em instantes.");
         setPending(null);
@@ -170,6 +193,8 @@ interface AuthFormProps {
   redirectTo: string | null;
   /** Aba inicial quando usado na rota `/auth/sign-in` ou `/auth/sign-up`. */
   initialMode?: Mode;
+  /** Código de erro retornado no callback OAuth (ex.: `account_not_linked`). */
+  initialError?: string | null;
   /** Na página do artigo o login acontece sem sair dali. */
   onAuthenticated?: () => void;
   compact?: boolean;
@@ -178,6 +203,7 @@ interface AuthFormProps {
 export function AuthForm({
   redirectTo,
   initialMode = "sign-in",
+  initialError = null,
   onAuthenticated,
   compact = false,
 }: AuthFormProps) {
@@ -205,7 +231,7 @@ export function AuthForm({
           <p className="auth-form-note">Login libera comentários, respostas e avaliações. Seu e-mail não aparece publicamente.</p>
         </>
       )}
-      <Providers next={next} />
+      <Providers next={next} initialError={initialError} />
       <p className="auth-form-split"><span>ou com e-mail</span></p>
       <Credentials mode={mode} setMode={setMode} next={next} onAuthenticated={handleAuthenticated} />
     </div>

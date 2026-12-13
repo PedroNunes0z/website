@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, LogIn, LogOut, Menu, X } from "lucide-react";
+import { ArrowUpRight, LogIn, LogOut, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -74,11 +74,22 @@ export function Header() {
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
+    const onResize = () => {
+      if (window.innerWidth > 860) setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+    };
   }, [open]);
 
   const signOut = async () => {
@@ -99,70 +110,143 @@ export function Header() {
   };
 
   return (
-    <header className={scrolled ? "site-header is-scrolled" : "site-header"}>
-      <div className="shell header-inner">
-        <Link href="/" className="brand" aria-label="Pedro Nunes, página inicial" onClick={() => setOpen(false)}>
-          <span className="brand-mark" aria-hidden="true" />
-          Pedro Nunes<span className="brand-dot">.</span>
-        </Link>
+    <>
+      <header className={scrolled ? "site-header is-scrolled" : "site-header"}>
+        <div className="shell header-inner">
+          <Link href="/" className="brand" aria-label="Pedro Nunes, página inicial" onClick={() => setOpen(false)}>
+            Pedro Nunes<span className="brand-dot">.</span>
+          </Link>
 
-        <button
-          className={open ? "menu-button is-open" : "menu-button"}
-          type="button"
-          aria-expanded={open}
-          aria-controls="primary-navigation"
-          onClick={() => setOpen((value) => !value)}
-        >
-          <span className="sr-only">{open ? "Fechar menu" : "Abrir menu"}</span>
-          {open ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
-        </button>
+          <button
+            className={open ? "menu-button is-open" : "menu-button"}
+            type="button"
+            aria-expanded={open}
+            aria-controls="mobile-sidebar"
+            aria-label={open ? "Fechar menu" : "Abrir menu"}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="menu-bars" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+          </button>
 
-        <nav id="primary-navigation" className={open ? "nav nav-open" : "nav"} aria-label="Principal">
-          <div className="nav-links">
-            {links.map((link) => {
-              const active = isActive(link.match);
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className={active ? "nav-link is-active" : "nav-link"}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setOpen(false)}
-                >
-                  {link.label}
-                </Link>
-              );
-            })}
-          </div>
-
-          <div className="nav-actions">
-            <a className="nav-cta" href="mailto:contato.pedronunes.dev@gmail.com" onClick={() => setOpen(false)}>
-              <span>Vamos conversar</span>
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </a>
-
-            <div className="nav-account">
-              {isPending ? (
-                <span className="nav-account-loading" aria-hidden="true" />
-              ) : user ? (
-                <UserBadge
-                  name={user.name || "Leitor"}
-                  image={user.image}
-                  signingOut={signingOut}
-                  onSignOut={() => void signOut()}
-                  onNavigate={() => setOpen(false)}
-                />
-              ) : (
-                <Link className="nav-signin" href={signInHref} onClick={() => setOpen(false)}>
-                  <LogIn size={14} aria-hidden="true" />
-                  <span>Entrar</span>
-                </Link>
-              )}
+          <nav id="primary-navigation" className="nav" aria-label="Principal">
+            <div className="nav-links">
+              {links.map((link) => {
+                const active = isActive(link.match);
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={active ? "nav-link is-active" : "nav-link"}
+                    aria-current={active ? "page" : undefined}
+                  >
+                    {link.label}
+                  </Link>
+                );
+              })}
             </div>
-          </div>
-        </nav>
-      </div>
-      {open ? <div className="nav-backdrop" aria-hidden="true" onClick={() => setOpen(false)} /> : null}
-    </header>
+
+            <div className="nav-actions">
+              <a className="nav-cta" href="mailto:contato.pedronunes.dev@gmail.com">
+                <span>Vamos conversar</span>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+
+              <div className="nav-account">
+                {isPending ? (
+                  <span className="nav-account-loading" aria-hidden="true" />
+                ) : user ? (
+                  <UserBadge
+                    name={user.name || "Leitor"}
+                    image={user.image}
+                    signingOut={signingOut}
+                    onSignOut={() => void signOut()}
+                    onNavigate={() => setOpen(false)}
+                  />
+                ) : (
+                  <Link className="nav-signin" href={signInHref}>
+                    <LogIn size={14} aria-hidden="true" />
+                    <span>Entrar</span>
+                  </Link>
+                )}
+              </div>
+            </div>
+          </nav>
+        </div>
+      </header>
+
+      {open ? (
+        <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="Menu de navegação" id="mobile-sidebar">
+          <div className="mobile-drawer-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+          <aside className="mobile-drawer-panel">
+            <div className="mobile-drawer-head">
+              <Link href="/" className="brand" onClick={() => setOpen(false)}>
+                Pedro Nunes<span className="brand-dot">.</span>
+              </Link>
+              <button
+                type="button"
+                className="mobile-drawer-close"
+                onClick={() => setOpen(false)}
+                aria-label="Fechar menu"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <nav className="mobile-drawer-links" aria-label="Navegação mobile">
+              {links.map((link, index) => {
+                const active = isActive(link.match);
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={active ? "mobile-drawer-link is-active" : "mobile-drawer-link"}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setOpen(false)}
+                  >
+                    <span className="mobile-drawer-index">0{index + 1}</span>
+                    <span className="mobile-drawer-label">{link.label}</span>
+                    <ArrowUpRight size={15} className="mobile-drawer-arrow" aria-hidden="true" />
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <div className="mobile-drawer-foot">
+              <a
+                className="nav-cta mobile-drawer-cta"
+                href="mailto:contato.pedronunes.dev@gmail.com"
+                onClick={() => setOpen(false)}
+              >
+                <span>Vamos conversar</span>
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </a>
+
+              <div className="mobile-drawer-account">
+                {isPending ? (
+                  <span className="nav-account-loading" aria-hidden="true" />
+                ) : user ? (
+                  <UserBadge
+                    name={user.name || "Leitor"}
+                    image={user.image}
+                    signingOut={signingOut}
+                    onSignOut={() => void signOut()}
+                    onNavigate={() => setOpen(false)}
+                  />
+                ) : (
+                  <Link className="nav-signin mobile-drawer-signin" href={signInHref} onClick={() => setOpen(false)}>
+                    <LogIn size={15} aria-hidden="true" />
+                    <span>Entrar na conta</span>
+                  </Link>
+                )}
+              </div>
+            </div>
+          </aside>
+        </div>
+      ) : null}
+    </>
   );
 }
