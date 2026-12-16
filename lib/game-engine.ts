@@ -807,14 +807,8 @@ export function botShotPower(player: GameActor, state: GameSnapshot) {
 }
 
 /**
- * Direção do chute. O toque sai pela zona de contato (jogador → bola), que é
- * o que a física permite: empurrar a bola "para o outro lado" do corpo exigiria
- * atravessá-la. O cursor/mira só escolhe o LADO do corpo em que se toca
- * (adversário à vista por trás, por exemplo) — nunca recusa o chute.
- *
- * Antes o ângulo do cursor era aprovado/recusado num cone de 45° em volta da
- * bola: quem chutava olhando para o gol, com a bola ao lado ou atrás do corpo,
- * simplesmente não chutava — o "só funciona em um ângulo".
+ * Direção dos chutes e passes dos bots, que saem pela zona de contato
+ * (jogador → bola) e usam a mira apenas para escolher o lado do corpo.
  */
 export function resolveKickDirection(
   player: Pick<GameActor, "x" | "y">,
@@ -877,30 +871,33 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
     dy = player.facingY || 0;
     dist = 1;
   }
-  const nx = dx / dist;
-  const ny = dy / dist;
-  // Jogadores humanos chutam exclusivamente na direção personagem → bola,
-  // sem influência do cursor. Bots continuam usando resolveKickDirection para passes/mira.
+  // Humano: direção vem apenas da posição do jogador em relação à bola.
+  // Bots continuam usando a mira para escolher o lado do corpo.
   const direction = player.bot ? resolveKickDirection(player, ball, input.aimX, input.aimY) : null;
-  const cx = direction?.x ?? nx;
-  const cy = direction?.y ?? ny;
+  const cx = direction?.x ?? dx / dist;
+  const cy = direction?.y ?? dy / dist;
   const shotSpeed = PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * clamp(input.power, 0, 1);
-  const tangentSpeed = (ball.vx - player.vx) * -cy + (ball.vy - player.vy) * cx;
-  const kickerVx = player.vx;
-  const kickerVy = player.vy;
   const oldBallVx = ball.vx;
   const oldBallVy = ball.vy;
-  const desiredX = cx * shotSpeed + kickerVx * 0.2 - cy * tangentSpeed * 0.08;
-  const desiredY = cy * shotSpeed + kickerVy * 0.2 + cx * tangentSpeed * 0.08;
-  ball.vx = desiredX;
-  ball.vy = desiredY;
+  if (player.bot) {
+    const tangentSpeed = (ball.vx - player.vx) * -cy + (ball.vy - player.vy) * cx;
+    const kickerVx = player.vx;
+    const kickerVy = player.vy;
+    ball.vx = cx * shotSpeed + kickerVx * 0.2 - cy * tangentSpeed * 0.08;
+    ball.vy = cy * shotSpeed + kickerVy * 0.2 + cx * tangentSpeed * 0.08;
+    const side = (kickerVx * -cy + kickerVy * cx) / 180;
+    ball.spin = clamp(side * 9 + tangentSpeed * 0.008, -14, 14);
+  } else {
+    // Humano: velocidade e trajetória saem apenas do vetor jogador → bola.
+    ball.vx = cx * shotSpeed;
+    ball.vy = cy * shotSpeed;
+    ball.spin = 0;
+  }
   limitVelocity(ball, PHYSICS.ballMaxSpeed);
   // Recuo derivado da variação de momentum realmente aplicada (3ª lei).
   const recoil = 0.32 * PHYSICS.ballMass / PHYSICS.playerMass;
   player.vx -= (ball.vx - oldBallVx) * recoil;
   player.vy -= (ball.vy - oldBallVy) * recoil;
-  const side = (kickerVx * -cy + kickerVy * cx) / 180;
-  ball.spin = clamp(side * 9 + tangentSpeed * 0.008, -14, 14);
   player.cooldown = 0.12;
   player.kickWindow = 0;
   // Chute na força máxima acende um clarão forte (dispara arco/partículas).

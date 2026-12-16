@@ -321,9 +321,10 @@ function GameCanvas({
     const meId = mode === "bot" ? "local" : playerId;
     const me = snapshot.players.find((actor) => actor.id === meId && !actor.bot);
     if (!me) return;
-    // Direção do chute depende apenas da posição do personagem em relação à bola (sem influência do cursor).
-    inputRef.current.aimX = Math.max(-4500, Math.min(4500, snapshot.ball.x));
-    inputRef.current.aimY = Math.max(-4500, Math.min(4500, snapshot.ball.y));
+    // Chute humano ignora o cursor: a direção sai só da posição do jogador
+    // em relação à bola, dentro do motor.
+    inputRef.current.aimX = 0;
+    inputRef.current.aimY = 0;
     const heldFull = (performance.now() - chargeStartedAtRef.current) / 750 >= 1;
     if (heldFull && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       traumaRef.current = Math.max(traumaRef.current, 0.45);

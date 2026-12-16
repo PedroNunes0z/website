@@ -26,7 +26,6 @@ export interface GameRenderOptions {
 
 const NS = "http://www.w3.org/2000/svg";
 const FLAG_R = PLAYER_RADIUS;
-const TEAM_COLOR: Record<GameTeam, string> = { blue: "#009c3b", orange: "#ffd400" };
 const TEAM_SOFT: Record<GameTeam, string> = { blue: "#4fe08a", orange: "#fff0a0" };
 
 function clamp(value: number, min: number, max: number) {
@@ -47,7 +46,6 @@ function setDisplay(node: Element, visible: boolean) {
 interface PlayerEls {
   g: SVGGElement;
   flash: SVGCircleElement;
-  body: SVGCircleElement;
   fallback: SVGCircleElement;
   flag: SVGImageElement;
   nameEl: SVGTextElement;
@@ -262,18 +260,23 @@ export class GameRenderer {
 
   private createPlayer(player: GameActor, flagKey: string): PlayerEls {
     const g = el("g", {}, this.playersG);
-    // A bandeira preenche o disco inteiro do jogador: nenhum anel vazio em
-    // volta. As cores do time aparecem só no flash e no arco de carga.
-    const body = el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS, fill: "none" }, g);
+    // Bandeira e fundo ficam dentro do mesmo recorte circular do jogador, sem
+    // contorno em volta. A imagem passa um pouco do raio para não deixar
+    // fresta de antialiasing na borda do disco.
+    const disk = el("g", { "clip-path": "url(#g-flagclip)" }, g);
     const fallback = el("circle", {
       cx: 0, cy: 0, r: FLAG_R, fill: TEAM_SOFT[player.team],
-      stroke: TEAM_COLOR[player.team], "stroke-width": 1.5,
-    }, g);
+    }, disk);
+    // Bandeiras em /games/flags/4x3 têm proporção 4:3: cobre o círculo
+    // inteiro estendendo a largura na mesma proporção.
+    const bleed = 1;
+    const flagH = (FLAG_R + bleed) * 2;
+    const flagW = flagH * (4 / 3);
     const flag = el("image", {
-      x: -FLAG_R, y: -FLAG_R, width: FLAG_R * 2, height: FLAG_R * 2,
-      preserveAspectRatio: "xMidYMid slice", "clip-path": "url(#g-flagclip)",
+      x: -flagW / 2, y: -flagH / 2, width: flagW, height: flagH,
+      preserveAspectRatio: "xMidYMid slice",
       href: `/games/flags/4x3/${flagKey}.svg`,
-    }, g);
+    }, disk);
     const flash = el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS + 1, fill: "#ffffff", opacity: 0 }, g);
     const nameEl = el("text", {
       y: -PLAYER_RADIUS - 14, "text-anchor": "middle", "font-size": 10, "font-weight": 600,
@@ -284,7 +287,7 @@ export class GameRenderer {
     el("rect", { x: -18, y: -2, width: 36, height: 4, fill: "rgba(255,255,255,0.25)" }, chargeG);
     const chargeFg = el("rect", { x: -18, y: -2, width: 0, height: 4, fill: "#ffffff" }, chargeG);
     return {
-      g, flash, body, fallback, flag, nameEl, chargeG, chargeFg,
+      g, flash, fallback, flag, nameEl, chargeG, chargeFg,
       team: player.team, flagKey, name: player.name, lastFlash: 0,
     };
   }
@@ -301,7 +304,6 @@ export class GameRenderer {
       }
       if (els.team !== player.team) {
         els.team = player.team;
-        els.fallback.setAttribute("stroke", TEAM_COLOR[player.team]);
         els.fallback.setAttribute("fill", TEAM_SOFT[player.team]);
       }
       if (els.flagKey !== flagKey) {
