@@ -69,6 +69,14 @@ interface TrailPoint {
   life: number;
 }
 
+interface CrowdFan {
+  g: SVGGElement;
+  x: number;
+  y: number;
+  phase: number;
+  amp: number;
+}
+
 export class GameRenderer {
   private svg: SVGSVGElement | null = null;
   private world: SVGGElement | null = null;
@@ -83,6 +91,11 @@ export class GameRenderer {
   private effects: { g: SVGGElement; arc: SVGPathElement; dots: { el: SVGCircleElement; vx: number; vy: number }[]; t0: number }[] = [];
   private players = new Map<string, PlayerEls>();
   private trail: TrailPoint[] = [];
+  private crowdFans: CrowdFan[] = [];
+  private cheerStart = 0;
+  private cheerUntil = 0;
+  private cheerActive = false;
+  private lastScoreTotal = 0;
   private fieldClipRect: SVGRectElement | null = null;
   private lastTime = 0;
   private fieldKey = "";
@@ -129,6 +142,11 @@ export class GameRenderer {
 
   reset() {
     this.trail = [];
+    this.crowdFans = [];
+    this.cheerActive = false;
+    this.cheerStart = 0;
+    this.cheerUntil = 0;
+    this.lastScoreTotal = 0;
     this.lastTime = 0;
     this.fieldKey = "";
     for (const effect of this.effects) effect.g.remove();
@@ -165,9 +183,40 @@ export class GameRenderer {
     this.world.setAttribute("transform", `translate(${(-cam.x * cam.zoom).toFixed(2)} ${(-cam.y * cam.zoom).toFixed(2)}) scale(${cam.zoom})`);
 
     this.updateTrail(state, dt);
+    this.updateCrowd(state, now);
     this.syncPlayers(state, now);
     this.drawBall(state);
     this.updateEffects(now);
+  }
+
+  /** Torcida: pula por ~1,8 s a cada gol, com ritmo e fase próprios por torcedor. */
+  private updateCrowd(state: GameSnapshot, now: number) {
+    const total = state.score.blue + state.score.orange;
+    if (total > this.lastScoreTotal) {
+      const reduced = typeof window !== "undefined"
+        && typeof window.matchMedia === "function"
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!reduced) {
+        this.cheerStart = now;
+        this.cheerUntil = now + 1.8;
+        this.cheerActive = true;
+      }
+    }
+    this.lastScoreTotal = total;
+    if (!this.cheerActive || this.crowdFans.length === 0) return;
+    if (now >= this.cheerUntil) {
+      this.cheerActive = false;
+      for (const fan of this.crowdFans) {
+        fan.g.setAttribute("transform", `translate(${fan.x} ${fan.y})`);
+      }
+      return;
+    }
+    const t = now - this.cheerStart;
+    const omega = Math.PI * 2 * 2.6;
+    for (const fan of this.crowdFans) {
+      const hop = Math.abs(Math.sin(t * omega + fan.phase));
+      fan.g.setAttribute("transform", `translate(${fan.x} ${(fan.y - hop * fan.amp).toFixed(2)})`);
+    }
   }
 
   private updateTrail(state: GameSnapshot, dt: number) {
@@ -208,18 +257,25 @@ export class GameRenderer {
     const crowd = futsal
       ? ["#c9d6e3", "#ffd400", "#4fe08a", "#f2f5f7", "#ff8d4f", "#ff6b6b"]
       : ["#ffd400", "#4fe08a", "#f2f5f7", "#a5d8ff", "#ff8d4f", "#ff6b6b"];
+    const skin = ["#f1c9a5", "#dba77b", "#b97d54", "#8f5c3a", "#f7dcc0"];
+    this.crowdFans = [];
+    this.cheerActive = false;
 
     el("rect", { x: -VIEW_WIDTH / 2, y: -VIEW_HEIGHT / 2, width: VIEW_WIDTH, height: VIEW_HEIGHT, fill: outer }, group);
 
     // Arquibancadas só atrás das linhas laterais (topo e base). As cabeceiras
     // ficam limpas: nada de arquibancada encostada nos gols.
+    const apronPad = Math.max(5, 7 * s);
     const edgeX = VIEW_WIDTH / 2 - 14;
     const edgeY = VIEW_HEIGHT / 2 - 14;
-    const sideInnerX = hw + 12;
-    const sideDepth = clamp(edgeX - sideInnerX, 0, 76);
-    const outerSideX = sideInnerX + sideDepth;
-    const topInner = -(hh + 12);
-    const tbDepth = clamp(edgeY - Math.abs(topInner), 0, 76);
+    // A câmera aproxima campos menores; limita a arquibancada à área que fica
+    // visível para os torcedores não serem cortados pela borda do canvas.
+    const baseZoom = Math.max(1, Math.min(VIEW_WIDTH / fw, VIEW_HEIGHT / fh) * 0.85);
+    const visHalfW = VIEW_WIDTH / baseZoom / 2;
+    const visHalfH = VIEW_HEIGHT / baseZoom / 2;
+    const standHalfW = Math.min(edgeX, visHalfW - 2);
+    const topInner = -(hh + apronPad + 2);
+    const tbDepth = clamp(Math.min(edgeY, visHalfH - 2) - Math.abs(topInner), 0, 76);
     const topOuter = topInner - tbDepth;
     const seedBase = Math.round(fw * 0.31 + fh * 0.17) + (futsal ? 101 : 7);
 
@@ -231,47 +287,61 @@ export class GameRenderer {
       if (w <= 0 || h <= 0) return;
       const stand = el("g", {}, group);
       el("rect", { x, y, width: w, height: h, rx: 6, fill: standBase }, stand);
-      const levels = 3;
+      const levels = h >= 26 ? 3 : 2;
       const step = h / levels;
+      const fanScale = clamp((step - 4) / 9.8, 0.5, 1);
       for (let level = 0; level < levels; level++) {
         el("rect", {
           x: x + 2, y: y + level * step + 1, width: Math.max(0, w - 4), height: Math.max(0, step - 2),
           fill: level % 2 === 0 ? rowA : rowB,
         }, stand);
       }
-      // Torcida: fileiras cheias, com variação de cor, tamanho e posição para
-      // ler como gente e não como uma grade de bolinhas.
+      // Torcida: cada torcedor tem corpo e cabeça, com cores, altura e
+      // posição variadas. Os grupos ficam guardados para pular no gol.
       const gap = 10.5;
       const count = Math.floor((w - 14) / gap);
       const startX = x + (w - count * gap) / 2 + gap / 2;
       for (let level = 0; level < levels; level++) {
-        const baseCy = y + level * step + step / 2;
+        const bandBottom = y + (level + 1) * step;
         for (let i = 0; i < count; i++) {
           // Corredor a cada ~26 lugares deixa a arquibancada respirar.
           if (i % 26 === 13) continue;
           const h1 = rand(seed + level * 97.13 + i * 3.71);
-          if (h1 > 0.92) continue;
+          if (h1 > 0.94) continue;
           const h2 = rand(seed + 41.7 + level * 13.3 + i * 5.17);
           const h3 = rand(seed + 19.3 + level * 57.1 + i * 7.77);
           const h4 = rand(seed + 63.9 + level * 29.7 + i * 2.39);
-          const r = 2.2 + h3 * 0.75;
-          const jx = (h4 - 0.5) * 3.2;
-          const jy = (h3 - 0.5) * (step - r * 2 - 3);
-          el("circle", {
-            cx: (startX + i * gap + jx).toFixed(1),
-            cy: (baseCy + jy).toFixed(1),
-            r: r.toFixed(2),
-            fill: crowd[Math.floor(h2 * crowd.length) % crowd.length],
-            opacity: 0.94,
-          }, stand);
+          const h5 = rand(seed + 83.1 + level * 43.9 + i * 4.63);
+          const fx = startX + i * gap + (h3 - 0.5) * 3;
+          const fy = bandBottom - 1.5 - h4 * 0.8;
+          const bodyW = (4.4 + h3 * 0.9) * fanScale;
+          const bodyH = (4.8 + h5 * 1.1) * fanScale;
+          const bodyColor = crowd[Math.floor(h2 * crowd.length) % crowd.length];
+          const headColor = skin[Math.floor(h5 * skin.length) % skin.length];
+          const fan = el("g", { transform: `translate(${fx.toFixed(1)} ${fy.toFixed(1)})` }, stand);
+          // Corpo (tronco) e cabeça apoiada no topo, com leve sobreposição.
+          el("rect", {
+            x: (-bodyW / 2).toFixed(2), y: (-bodyH).toFixed(2),
+            width: bodyW.toFixed(2), height: bodyH.toFixed(2), rx: (bodyW / 2).toFixed(2),
+            fill: bodyColor,
+          }, fan);
+          const headR = (1.85 + h3 * 0.35) * fanScale;
+          el("circle", { cx: 0, cy: (-bodyH - headR + 0.5 * fanScale).toFixed(2), r: headR.toFixed(2), fill: headColor }, fan);
+          this.crowdFans.push({
+            g: fan,
+            x: Number(fx.toFixed(1)),
+            y: Number(fy.toFixed(1)),
+            phase: h4 * Math.PI * 2,
+            amp: 3 + h5 * 2.6,
+          });
         }
       }
       el("rect", {
         x, y, width: w, height: h, rx: 6, fill: "none", stroke: rail, "stroke-width": 1.5, "stroke-opacity": 0.75,
       }, stand);
     };
-    drawStand(-outerSideX, topOuter, outerSideX * 2, tbDepth, seedBase + 1);
-    drawStand(-outerSideX, -topOuter - tbDepth, outerSideX * 2, tbDepth, seedBase + 2);
+    drawStand(-standHalfW, topOuter, standHalfW * 2, tbDepth, seedBase + 1);
+    drawStand(-standHalfW, -topOuter - tbDepth, standHalfW * 2, tbDepth, seedBase + 2);
 
     // Quinas arredondadas: o mesmo raio recorta o piso e desenha a linha
     // de fundo, então grama e trave encaixam sem canto solto.
@@ -285,7 +355,6 @@ export class GameRenderer {
     }
 
     // Pista/apron em volta do campo, acompanhando o raio das quinas.
-    const apronPad = Math.max(5, 7 * s);
     el("rect", {
       x: -hw - apronPad, y: -hh - apronPad, width: fw + apronPad * 2, height: fh + apronPad * 2,
       rx: cornerR + apronPad, fill: apron,
