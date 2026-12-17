@@ -137,8 +137,8 @@ export const BALL_RADIUS = 8;
 export const PLAYER_RADIUS = 16;
 export const TARGET_SCORE = 5;
 
-export const GOAL_DEPTH = 70;
-export const GOAL_HALF = 85;
+export const GOAL_DEPTH = 52;
+export const GOAL_HALF = 66;
 const SUBSTEPS = 4;
 const GOAL_DWELL = 0.8;
 
@@ -208,6 +208,55 @@ export function fieldFor(totalPlayers: number): FieldSize {
   if (totalPlayers <= 6) return { w: 800, h: 450 };
   if (totalPlayers <= 8) return { w: 920, h: 520 };
   return { ...FULL_FIELD };
+}
+
+/** Profundidade máxima da arquibancada atrás de cada lateral. */
+export const STAND_MAX_DEPTH = 82;
+
+/** Arquibancada proporcional ao campo (~20% da altura), com mínimo para caber a torcida. */
+export function standDepthFor(fh: number) {
+  return Math.min(STAND_MAX_DEPTH, Math.max(44, fh * 0.2));
+}
+
+/**
+ * Zoom padrão da câmera: enquadra o campo inteiro e as arquibancadas das
+ * laterais sem cortá-las, mantendo a proporção entre campo e torcida.
+ */
+export function defaultCameraZoom(fw: number, fh: number) {
+  const pad = Math.max(5, 7 * Math.min(fw / FIELD_WIDTH, fh / FIELD_HEIGHT));
+  const depth = standDepthFor(fh);
+  const halfW = fw / 2 + pad + 4;
+  const halfH = fh / 2 + pad + 2 + depth + 4;
+  return Math.min(VIEW_WIDTH / 2 / halfW, VIEW_HEIGHT / 2 / halfH);
+}
+
+/**
+ * Extensão do estádio desenhado (campo + arredores + arquibancadas) em
+ * coordenadas de mundo. Define o quanto a câmera pode andar sem mostrar a
+ * área vazia além do estádio.
+ */
+export function stadiumBounds(fw: number, fh: number) {
+  const pad = Math.max(5, 7 * Math.min(fw / FIELD_WIDTH, fh / FIELD_HEIGHT));
+  const baseZoom = defaultCameraZoom(fw, fh);
+  const visHalfW = VIEW_WIDTH / baseZoom / 2;
+  const visHalfH = VIEW_HEIGHT / baseZoom / 2;
+  const standHalfW = Math.min(VIEW_WIDTH / 2 - 8, visHalfW - 2);
+  const topInner = fh / 2 + pad + 2;
+  const depth = clamp(
+    Math.min(VIEW_HEIGHT / 2 - 8, visHalfH - 2) - topInner,
+    0,
+    Math.min(STAND_MAX_DEPTH, standDepthFor(fh)),
+  );
+  return { halfW: standHalfW, halfH: topInner + depth };
+}
+
+/**
+ * Zoom da câmera de jogo: um pouco mais fechado que o enquadramento total
+ * para a câmera conseguir acompanhar o jogador.
+ */
+export function followCameraZoom(fw: number, fh: number) {
+  const fit = Math.min(VIEW_WIDTH / (fw + 44), VIEW_HEIGHT / (fh + 44));
+  return fit * 1.35;
 }
 
 /** Plano da boca do gol: na borda do campo. */
@@ -874,8 +923,9 @@ function kickAlignedWith(
 }
 
 function kickReach() {
-  // Alcance do toque: um pouco além do corpo, como no arquivo de referência.
-  return 30 + BALL_RADIUS;
+  // O chute só conta quando a bola encosta de fato no corpo: soma dos raios
+  // (jogador + bola) com 2 unidades de folga para o passo da simulação.
+  return PLAYER_RADIUS + BALL_RADIUS + 2;
 }
 
 function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
@@ -885,7 +935,7 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   let dy = ball.y - player.y;
   let dist = Math.hypot(dx, dy);
   const reach = kickReach();
-  if (dist > reach + 2) {
+  if (dist > reach) {
     // Corpo no caminho: devolve a bola do adversário antes de tentar de novo.
     const blocker = state.players.find((other) => {
       if (other.id === player.id || other.team === player.team) return false;
@@ -1377,7 +1427,7 @@ function simulateStep(
       steer(player, input, sub, hw, hh, ball);
       if (player.bot) {
         const nearSq = (ball.x - player.x) * (ball.x - player.x) + (ball.y - player.y) * (ball.y - player.y);
-        if (player.strikeIntent > 0 && nearSq < (reach + BALL_RADIUS) * (reach + BALL_RADIUS)) {
+        if (player.strikeIntent > 0 && nearSq < reach * reach) {
           kick(state, player, input);
           player.strikeIntent = 0;
         }

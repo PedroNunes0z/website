@@ -2,7 +2,7 @@ import type { GameActor, GameSnapshot } from "@/lib/game-engine";
 import type { GameTeam } from "@/lib/games";
 import {
   BALL_RADIUS, GOAL_DEPTH, GOAL_HALF, PLAYER_RADIUS, VIEW_HEIGHT, VIEW_WIDTH,
-  normalizeFieldTheme, type FieldTheme,
+  normalizeFieldTheme, stadiumBounds, type FieldTheme,
 } from "@/lib/game-engine";
 
 /**
@@ -38,6 +38,18 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
+function prefersReducedMotion() {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function phaseFor(id: string) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  return (Math.abs(hash) % 628) / 100;
+}
+
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, parent?: Element | null) {
   const node = document.createElementNS(NS, tag);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
@@ -61,6 +73,17 @@ interface PlayerEls {
   team: GameTeam;
   flagKey: string;
   name: string;
+  phase: number;
+}
+
+interface CornerFlag {
+  poly: SVGPolygonElement;
+  fx: number;
+  topY: number;
+  cx: number;
+  flagLen: number;
+  flagH: number;
+  phase: number;
 }
 
 interface TrailPoint {
@@ -92,6 +115,7 @@ export class GameRenderer {
   private players = new Map<string, PlayerEls>();
   private trail: TrailPoint[] = [];
   private crowdFans: CrowdFan[] = [];
+  private cornerFlags: CornerFlag[] = [];
   private cheerStart = 0;
   private cheerUntil = 0;
   private cheerActive = false;
@@ -138,11 +162,13 @@ export class GameRenderer {
     this.fieldKey = "";
     this.players.clear();
     this.trail = [];
+    this.cornerFlags = [];
   }
 
   reset() {
     this.trail = [];
     this.crowdFans = [];
+    this.cornerFlags = [];
     this.cheerActive = false;
     this.cheerStart = 0;
     this.cheerUntil = 0;
@@ -184,21 +210,42 @@ export class GameRenderer {
 
     this.updateTrail(state, dt);
     this.updateCrowd(state, now);
+    this.updateCornerFlags(now);
     this.syncPlayers(state, now);
     this.drawBall(state);
     this.updateEffects(now);
+  }
+
+  /** Bandeirinhas de canto: a flâmula ondula como pano ao vento. */
+  private updateCornerFlags(now: number) {
+    if (this.cornerFlags.length === 0) return;
+    const reduced = prefersReducedMotion();
+    for (const cf of this.cornerFlags) {
+      const t = now * 2.6 + cf.phase;
+      const wave = reduced ? 0 : Math.sin(t) * cf.flagH * 0.16;
+      const wave2 = reduced ? 0 : Math.sin(t - 0.9) * cf.flagH * 0.12;
+      const left = cf.fx;
+      const top = cf.topY;
+      const bot = cf.topY + cf.flagH;
+      const midX = cf.fx - cf.cx * cf.flagLen * 0.55;
+      const tipX = cf.fx - cf.cx * cf.flagLen;
+      cf.poly.setAttribute("points", [
+        `${left.toFixed(1)},${top.toFixed(1)}`,
+        `${midX.toFixed(1)},${(top + cf.flagH * 0.18 + wave2 * 0.5).toFixed(1)}`,
+        `${tipX.toFixed(1)},${(top + cf.flagH * 0.5 + wave).toFixed(1)}`,
+        `${midX.toFixed(1)},${(top + cf.flagH * 0.82 - wave2 * 0.4).toFixed(1)}`,
+        `${left.toFixed(1)},${bot.toFixed(1)}`,
+      ].join(" "));
+    }
   }
 
   /** Torcida: pula por ~1,8 s a cada gol, com ritmo e fase próprios por torcedor. */
   private updateCrowd(state: GameSnapshot, now: number) {
     const total = state.score.blue + state.score.orange;
     if (total > this.lastScoreTotal) {
-      const reduced = typeof window !== "undefined"
-        && typeof window.matchMedia === "function"
-        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!reduced) {
+      if (!prefersReducedMotion()) {
         this.cheerStart = now;
-        this.cheerUntil = now + 1.8;
+        this.cheerUntil = now + 2.4;
         this.cheerActive = true;
       }
     }
@@ -212,7 +259,8 @@ export class GameRenderer {
       return;
     }
     const t = now - this.cheerStart;
-    const omega = Math.PI * 2 * 2.6;
+    // Pulo mais lento e com menos repetições: ~1,1 pulo por segundo.
+    const omega = Math.PI * 2 * 1.1;
     for (const fan of this.crowdFans) {
       const hop = Math.abs(Math.sin(t * omega + fan.phase));
       fan.g.setAttribute("transform", `translate(${fan.x} ${(fan.y - hop * fan.amp).toFixed(2)})`);
@@ -266,16 +314,12 @@ export class GameRenderer {
     // Arquibancadas só atrás das linhas laterais (topo e base). As cabeceiras
     // ficam limpas: nada de arquibancada encostada nos gols.
     const apronPad = Math.max(5, 7 * s);
-    const edgeX = VIEW_WIDTH / 2 - 14;
-    const edgeY = VIEW_HEIGHT / 2 - 14;
-    // A câmera aproxima campos menores; limita a arquibancada à área que fica
-    // visível para os torcedores não serem cortados pela borda do canvas.
-    const baseZoom = Math.max(1, Math.min(VIEW_WIDTH / fw, VIEW_HEIGHT / fh) * 0.85);
-    const visHalfW = VIEW_WIDTH / baseZoom / 2;
-    const visHalfH = VIEW_HEIGHT / baseZoom / 2;
-    const standHalfW = Math.min(edgeX, visHalfW - 2);
+    // Arquibancadas cabem na área visível do enquadramento total (mesma conta
+    // que limita a câmera em stadiumBounds).
+    const bounds = stadiumBounds(fw, fh);
+    const standHalfW = bounds.halfW;
     const topInner = -(hh + apronPad + 2);
-    const tbDepth = clamp(Math.min(edgeY, visHalfH - 2) - Math.abs(topInner), 0, 76);
+    const tbDepth = Math.max(0, bounds.halfH + topInner);
     const topOuter = topInner - tbDepth;
     const seedBase = Math.round(fw * 0.31 + fh * 0.17) + (futsal ? 101 : 7);
 
@@ -287,47 +331,68 @@ export class GameRenderer {
     const aisleFill = futsal ? "#16212d" : "#15231b";
     const drawStand = (x: number, y: number, w: number, h: number, fieldBelow: boolean, seed: number) => {
       if (w <= 0 || h <= 0) return;
+      const cx = x + w / 2;
       const stand = el("g", {}, group);
-      // Corpo da arquibancada, com cantos arredondados.
-      el("rect", { x, y, width: w, height: h, rx: 8, fill: standBase }, stand);
+      // Perspectiva em trapézio: a borda voltada para o campo é mais estreita
+      // e a arquibancada alarga conforme se afasta do gramado.
+      const outerHalf = w / 2;
+      const innerHalf = outerHalf * 0.84;
+      // f = 0 na borda voltada para o campo; f = 1 na borda de trás.
+      const halfAt = (f: number) => innerHalf + (outerHalf - innerHalf) * f;
+      const yAt = (f: number) => (fieldBelow ? y + h - f * h : y + f * h);
+      const xAt = (u: number, f: number) => cx + u * halfAt(f);
+      const pts = (pairs: [number, number][]) => pairs
+        .map(([u, f]) => `${xAt(u, f).toFixed(1)},${yAt(f).toFixed(1)}`)
+        .join(" ");
+      const strip = (uA: number, uB: number, fA: number, fB: number, attrs: Record<string, string | number>) => el("polygon", {
+        points: pts([[uA, fA], [uB, fA], [uB, fB], [uA, fB]]), ...attrs,
+      }, stand);
+
+      // Corpo da arquibancada em trapézio.
+      el("polygon", { points: pts([[-1, 0], [1, 0], [1, 1], [-1, 1]]), fill: standBase }, stand);
+
       const levels = h >= 28 ? 3 : 2;
       const step = h / levels;
       const fanScale = clamp((step - 4) / 9.8, 0.5, 1);
       const wallH = Math.min(4, Math.max(2.5, h * 0.08));
-      // Degraus: cada fileira é um patamar com o nariz marcado na borda
-      // voltada para o campo.
+      const wallFrac = Math.min(0.22, wallH / h);
+
+      // Degraus: cada fileira é um patamar trapezoidal com o nariz marcado na
+      // borda voltada para o campo.
       for (let level = 0; level < levels; level++) {
-        const ry = y + level * step;
-        el("rect", {
-          x: x + 2.5, y: ry + (level === 0 ? 2 : 1), width: Math.max(0, w - 5),
-          height: Math.max(0, step - 2), fill: level % 2 === 0 ? rowA : rowB,
-        }, stand);
-        const noseY = fieldBelow ? ry + step - 1.5 : ry + 1.5;
+        const fA = level / levels;
+        const fB = (level + 1) / levels;
+        strip(-1, 1, fA, fB, { fill: level % 2 === 0 ? rowA : rowB });
+        const fNose = fA + (fB - fA) * 0.08;
         el("line", {
-          x1: x + 4, y1: noseY, x2: x + w - 4, y2: noseY,
+          x1: xAt(-1, fNose), y1: yAt(fNose), x2: xAt(1, fNose), y2: yAt(fNose),
           stroke: rail, "stroke-width": 1, "stroke-opacity": 0.55,
         }, stand);
       }
-      // Escadas de acesso dividem a arquibancada em setores.
+
+      // Escadas de acesso dividem a arquibancada em setores e também alargam
+      // com a perspectiva.
       const aisleCount = w > 260 ? Math.max(2, Math.round(w / 170)) : w > 110 ? 2 : 1;
-      const aisles: number[] = [];
-      for (let k = 1; k <= aisleCount; k++) aisles.push(x + (w * k) / (aisleCount + 1));
-      for (const ax of aisles) {
-        el("rect", { x: ax - 4, y: y + 2, width: 8, height: Math.max(0, h - 4), fill: aisleFill }, stand);
-        for (const lx of [ax - 4, ax + 4]) {
+      const aisleU: number[] = [];
+      for (let k = 1; k <= aisleCount; k++) aisleU.push(-1 + (2 * k) / (aisleCount + 1));
+      const aisleHalfU = Math.min(0.07, 4.2 / innerHalf);
+      for (const u of aisleU) {
+        strip(u - aisleHalfU, u + aisleHalfU, 0, 1, { fill: aisleFill });
+        for (const edge of [-aisleHalfU, aisleHalfU]) {
           el("line", {
-            x1: lx, y1: y + 2, x2: lx, y2: y + h - 2,
+            x1: xAt(u + edge, 0), y1: yAt(0), x2: xAt(u + edge, 1), y2: yAt(1),
             stroke: rail, "stroke-width": 0.8, "stroke-opacity": 0.35,
           }, stand);
         }
       }
+
       // Torcida: cada torcedor tem corpo e cabeça, com cores, altura e
       // posição variadas. Os grupos ficam guardados para pular no gol.
       const gap = 10.5;
-      const count = Math.floor((w - 14) / gap);
-      const startX = x + (w - count * gap) / 2 + gap / 2;
       for (let level = 0; level < levels; level++) {
-        const bandBottom = y + (level + 1) * step - (fieldBelow ? wallH + 0.5 : 1.5);
+        const f = (level + 0.86) / levels;
+        const halfHere = halfAt(f);
+        const count = Math.floor((halfHere * 2 - 12) / gap);
         for (let i = 0; i < count; i++) {
           const h1 = rand(seed + level * 97.13 + i * 3.71);
           if (h1 > 0.94) continue;
@@ -335,10 +400,11 @@ export class GameRenderer {
           const h3 = rand(seed + 19.3 + level * 57.1 + i * 7.77);
           const h4 = rand(seed + 63.9 + level * 29.7 + i * 2.39);
           const h5 = rand(seed + 83.1 + level * 43.9 + i * 4.63);
-          const fx = startX + i * gap + (h3 - 0.5) * 3;
+          const fx = cx + (i - (count - 1) / 2) * gap + (h3 - 0.5) * 3;
           // Nada de torcedor em cima da escada de acesso.
-          if (aisles.some((ax) => Math.abs(fx - ax) < 6.5)) continue;
-          const fy = bandBottom - h4 * 0.8;
+          const u = (fx - cx) / halfHere;
+          if (aisleU.some((au) => Math.abs(u - au) * halfHere < 6.5)) continue;
+          const fy = yAt(f) - h4 * 0.8;
           const bodyW = (4.4 + h3 * 0.9) * fanScale;
           const bodyH = (4.8 + h5 * 1.1) * fanScale;
           const bodyColor = crowd[Math.floor(h2 * crowd.length) % crowd.length];
@@ -357,22 +423,21 @@ export class GameRenderer {
             x: Number(fx.toFixed(1)),
             y: Number(fy.toFixed(1)),
             phase: h4 * Math.PI * 2,
-            amp: 3 + h5 * 2.6,
+            amp: 2.6 + h5 * 2,
           });
         }
       }
-      // Mureta frontal entre a torcida e o campo, com corrimão claro.
-      const frontY = fieldBelow ? y + h - wallH : y;
-      el("rect", {
-        x: x + 1.5, y: frontY, width: Math.max(0, w - 3), height: wallH, fill: standEdge,
-      }, stand);
-      const railY = fieldBelow ? frontY + 0.4 : frontY + wallH - 0.4;
+
+      // Mureta frontal em trapézio entre a torcida e o campo, com corrimão.
+      strip(-1, 1, 0, wallFrac, { fill: standEdge });
+      const fRail = wallFrac * 0.5;
       el("line", {
-        x1: x + 3, y1: railY, x2: x + w - 3, y2: railY,
+        x1: xAt(-1, fRail), y1: yAt(fRail), x2: xAt(1, fRail), y2: yAt(fRail),
         stroke: rail, "stroke-width": 1.2, "stroke-opacity": 0.9,
       }, stand);
-      el("rect", {
-        x, y, width: w, height: h, rx: 8, fill: "none", stroke: rail, "stroke-width": 1.5, "stroke-opacity": 0.8,
+      el("polygon", {
+        points: pts([[-1, 0], [1, 0], [1, 1], [-1, 1]]),
+        fill: "none", stroke: rail, "stroke-width": 1.5, "stroke-opacity": 0.8, "stroke-linejoin": "round",
       }, stand);
     };
     drawStand(-standHalfW, topOuter, standHalfW * 2, tbDepth, true, seedBase + 1);
@@ -476,10 +541,14 @@ export class GameRenderer {
             x1: fx, y1: fy, x2: fx, y2: topY,
             stroke: "#f4f1e8", "stroke-width": poleW, "stroke-linecap": "round",
           }, group);
-          el("polygon", {
+          const poly = el("polygon", {
             points: `${fx.toFixed(1)},${topY.toFixed(1)} ${(fx - cx * flagLen).toFixed(1)},${(topY + flagH / 2).toFixed(1)} ${fx.toFixed(1)},${(topY + flagH).toFixed(1)}`,
             fill: "#ffd400",
           }, group);
+          this.cornerFlags.push({
+            poly, fx, topY, cx, flagLen, flagH,
+            phase: (cx > 0 ? 0.6 : 0) + (cy > 0 ? 1.1 : 0),
+          });
         }
       }
     }
@@ -531,6 +600,7 @@ export class GameRenderer {
     return {
       g, flash, fallback, flag, nameEl, chargeG, chargeFg,
       team: player.team, flagKey, name: player.name, lastFlash: 0,
+      phase: phaseFor(player.id),
     };
   }
 
@@ -558,6 +628,17 @@ export class GameRenderer {
       }
 
       els.g.setAttribute("transform", `translate(${player.x.toFixed(1)} ${player.y.toFixed(1)})`);
+
+      // Bandeira do jogador: leve balanço de pano ao vento, dentro do recorte
+      // circular do disco (a imagem tem folga para não abrir fresta na borda).
+      if (prefersReducedMotion()) {
+        els.flag.setAttribute("transform", "");
+      } else {
+        const t = now * 2.2 + els.phase;
+        const sway = Math.sin(t) * 3.2 + Math.sin(t * 1.7 + 1.1) * 1.1;
+        const stretch = 1 + Math.sin(t * 0.9 + 0.5) * 0.025;
+        els.flag.setAttribute("transform", `skewX(${sway.toFixed(2)}) scale(${stretch.toFixed(4)} 1)`);
+      }
 
       els.flash.setAttribute("opacity", player.flash > 0 ? String(Math.min(0.7, (player.flash / 0.18) * 0.7)) : "0");
       if (player.flash > 0.3 && els.lastFlash <= 0.3) this.spawnBurst(player, now);

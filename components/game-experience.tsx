@@ -28,14 +28,18 @@ import {
   createBotGame,
   createOnlineGame,
   DEFAULT_FIELD_THEME,
+  followCameraZoom,
   goalMouth,
   normalizeFieldTheme,
   pickTeamFlags,
   reconcileAuthoritativeState,
   resetPositions,
+  stadiumBounds,
   stepGame,
   TARGET_SCORE,
   updateOnlineRoster,
+  VIEW_HEIGHT,
+  VIEW_WIDTH,
   type BotCounts,
   type BotDifficulty,
   type FieldPreset,
@@ -206,6 +210,7 @@ function GameCanvas({
   const roomRef = useRef(room);
   const inputRef = useRef<GameInput>({ x: 0, y: 0, kickSeq: 0, aimX: 0, aimY: 0, power: 0, spin: false, charging: false });
   const zoomRef = useRef(1);
+  const camRef = useRef({ x: 0, y: 0 });
 
   // Scroll aproxima/afasta a câmera; a tecla O reseta o zoom.
   useEffect(() => {
@@ -214,7 +219,7 @@ function GameCanvas({
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const factor = event.deltaY < 0 ? 1.09 : 0.92;
-      zoomRef.current = Math.max(0.6, Math.min(2.4, zoomRef.current * factor));
+      zoomRef.current = Math.max(0.5, Math.min(2.4, zoomRef.current * factor));
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
@@ -575,22 +580,35 @@ function GameCanvas({
       const st = stateRef.current;
       const fw = st.field.w;
       const fh = st.field.h;
-      const zoom = Math.max(1, Math.min(1400 / fw, 760 / fh) * 0.85) * zoomRef.current;
-      const cam = { x: 0, y: 0, zoom };
-      if (traumaRef.current > 0 && phaseRef.current !== "replay") {
-        traumaRef.current = Math.max(0, traumaRef.current - dt * 1.4);
-        const shove = traumaRef.current * traumaRef.current * 14;
-        cam.x += shove * (Math.random() * 2 - 1);
-        cam.y += shove * (Math.random() * 2 - 1);
-      }
-      const renderOptions = {
-        localPlayerId: localId,
-        cam,
-        now: now / 1000,
+      const zoom = followCameraZoom(fw, fh) * zoomRef.current;
+      // Câmera que segue o jogador local: o centro persegue a posição dele
+      // com suavização e fica limitado ao estádio para não mostrar área vazia.
+      const camBounds = stadiumBounds(fw, fh);
+      const camMaxX = Math.max(0, camBounds.halfW - VIEW_WIDTH / 2 / zoom);
+      const camMaxY = Math.max(0, camBounds.halfH - VIEW_HEIGHT / 2 / zoom);
+      const drawFrame = (snapshot: GameSnapshot) => {
+        const follower = snapshot.players.find((actor) => actor.id === localId);
+        const targetX = Math.max(-camMaxX, Math.min(camMaxX, follower?.x ?? 0));
+        const targetY = Math.max(-camMaxY, Math.min(camMaxY, follower?.y ?? 0));
+        const damp = 1 - Math.exp(-Math.min(dt, 0.05) * 8);
+        camRef.current.x += (targetX - camRef.current.x) * damp;
+        camRef.current.y += (targetY - camRef.current.y) * damp;
+        const cam = { x: camRef.current.x, y: camRef.current.y, zoom };
+        if (traumaRef.current > 0 && phaseRef.current !== "replay") {
+          traumaRef.current = Math.max(0, traumaRef.current - dt * 1.4);
+          const shove = traumaRef.current * traumaRef.current * 14;
+          cam.x += shove * (Math.random() * 2 - 1);
+          cam.y += shove * (Math.random() * 2 - 1);
+        }
+        rendererRef.current?.draw(snapshot, {
+          localPlayerId: localId,
+          cam,
+          now: now / 1000,
+        });
       };
 
       if (pausedRef.current) {
-        rendererRef.current?.draw(stateRef.current, renderOptions);
+        drawFrame(stateRef.current);
         frame = requestAnimationFrame(run);
         return;
       }
@@ -665,13 +683,13 @@ function GameCanvas({
         }
         if (replayTRef.current >= replay.duration) {
           finishReplay();
-          rendererRef.current?.draw(stateRef.current, renderOptions);
+          drawFrame(stateRef.current);
         } else {
           const replayFrame = replay.frames[replay.index];
-          rendererRef.current?.draw({ ...stateRef.current, players: replayFrame.players, ball: replayFrame.ball }, renderOptions);
+          drawFrame({ ...stateRef.current, players: replayFrame.players, ball: replayFrame.ball });
         }
       } else {
-        rendererRef.current?.draw(stateRef.current, renderOptions);
+        drawFrame(stateRef.current);
       }
 
       {
