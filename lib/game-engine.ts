@@ -11,6 +11,27 @@ import type { GameId, GameRoomPlayer, GameTeam } from "@/lib/games";
 
 export type BotDifficulty = "easy" | "normal" | "hard";
 
+/** Estilo visual do campo: gramado clássico, quadra de futsal ou cores do criador. */
+export type FieldPreset = "classic" | "futsal" | "custom";
+
+export interface FieldTheme {
+  preset: FieldPreset;
+  colorA: string;
+  colorB: string;
+}
+
+export const DEFAULT_FIELD_THEME: FieldTheme = { preset: "classic", colorA: "#2f9e44", colorB: "#2a9140" };
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+export function normalizeFieldTheme(value: unknown): FieldTheme {
+  if (!value || typeof value !== "object") return { ...DEFAULT_FIELD_THEME };
+  const raw = value as Record<string, unknown>;
+  const preset: FieldPreset = raw.preset === "futsal" || raw.preset === "custom" ? raw.preset : "classic";
+  const colorA = typeof raw.colorA === "string" && HEX_COLOR.test(raw.colorA) ? raw.colorA.toLowerCase() : DEFAULT_FIELD_THEME.colorA;
+  const colorB = typeof raw.colorB === "string" && HEX_COLOR.test(raw.colorB) ? raw.colorB.toLowerCase() : DEFAULT_FIELD_THEME.colorB;
+  return { preset, colorA, colorB };
+}
+
 export interface GameInput {
   x: number;
   y: number;
@@ -92,6 +113,8 @@ export interface GameSnapshot {
   goalPending: { team: GameTeam; time: number } | null;
   /** Chave da bandeira (SVG em /games/flags/4x3) sorteada por time. */
   flags: Record<GameTeam, string>;
+  /** Tema visual do campo, definido pelo criador da sala. */
+  fieldTheme?: FieldTheme;
 }
 
 export interface BotCounts {
@@ -394,7 +417,7 @@ function actor(
   };
 }
 
-export function createBotGame(bots: BotCounts, field?: FieldSize): GameSnapshot {
+export function createBotGame(bots: BotCounts, field?: FieldSize, fieldTheme?: FieldTheme): GameSnapshot {
   const skill = SKILL_BY_DIFFICULTY[bots.difficulty ?? "normal"];
   const players = [actor("local", "VOCÊ", "blue", 0, false, FIELD_WIDTH, FIELD_HEIGHT)];
   for (let index = 0; index < clamp(bots.blue, 0, 4); index++) {
@@ -410,6 +433,7 @@ export function createBotGame(bots: BotCounts, field?: FieldSize): GameSnapshot 
     field: sized,
     goalPending: null,
     flags: pickTeamFlags(),
+    fieldTheme: normalizeFieldTheme(fieldTheme),
     players,
     ball: { x: 0, y: 0, vx: 0, vy: 0, rotation: 0 },
     score: { blue: 0, orange: 0 },
@@ -420,7 +444,7 @@ export function createBotGame(bots: BotCounts, field?: FieldSize): GameSnapshot 
   };
 }
 
-export function createOnlineGame(roster: GameRoomPlayer[], field?: FieldSize): GameSnapshot {
+export function createOnlineGame(roster: GameRoomPlayer[], field?: FieldSize, fieldTheme?: FieldTheme): GameSnapshot {
   const sized = field ?? fieldFor(Math.max(roster.length, 1));
   const indexes: Record<GameTeam, number> = { blue: 0, orange: 0 };
   const players = roster.map((player) => actor(
@@ -437,6 +461,7 @@ export function createOnlineGame(roster: GameRoomPlayer[], field?: FieldSize): G
     field: sized,
     goalPending: null,
     flags: pickTeamFlags(),
+    fieldTheme: normalizeFieldTheme(fieldTheme),
     players,
     ball: { x: 0, y: 0, vx: 0, vy: 0, rotation: 0 },
     score: { blue: 0, orange: 0 },
@@ -807,40 +832,32 @@ export function botShotPower(player: GameActor, state: GameSnapshot) {
 }
 
 /**
- * Direção dos chutes e passes dos bots, que saem pela zona de contato
- * (jogador → bola) e usam a mira apenas para escolher o lado do corpo.
+ * Direção de chute: exclusivamente da posição do jogador em relação à bola
+ * (zona de contato jogador → bola). Vale para humanos e bots.
  */
-export function resolveKickDirection(
+function contactDirection(player: Pick<GameActor, "x" | "y">, ball: Pick<GameObject, "x" | "y">) {
+  const dx = ball.x - player.x;
+  const dy = ball.y - player.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.001) return null;
+  return { x: dx / dist, y: dy / dist };
+}
+
+/** O bot só finaliza/passa quando o contato atual aponta para o alvo. */
+function kickAlignedWith(
   player: Pick<GameActor, "x" | "y">,
   ball: Pick<GameObject, "x" | "y">,
   aimX: number,
   aimY: number,
+  minDot = 0.5,
 ) {
-  const toBallX = ball.x - player.x;
-  const toBallY = ball.y - player.y;
-  let dx = toBallX;
-  let dy = toBallY;
-  let dist = Math.hypot(dx, dy);
-  if (dist < 0.001) {
-    // Bola no centro do corpo: usa a mira do cursor como contato.
-    dx = aimX - player.x;
-    dy = aimY - player.y;
-    dist = Math.hypot(dx, dy);
-    if (dist < 0.001) return null;
-  }
-  const contactX = dx / dist;
-  const contactY = dy / dist;
-  const aimDx = aimX - player.x;
-  const aimDy = aimY - player.y;
-  if (aimDx * aimDx + aimDy * aimDy < 1) return { x: contactX, y: contactY };
-  // Mira do outro lado do corpo (ângulo > 90°): chuta pelo lado oposto da
-  // zona de contato, aproximando a direção pedida.
-  const aimLen = Math.hypot(aimDx, aimDy);
-  const aimX0 = aimDx / aimLen;
-  const aimY0 = aimDy / aimLen;
-  if (aimX0 * contactX + aimY0 * contactY >= 0) return { x: contactX, y: contactY };
-  const side = aimX0 * contactY - aimY0 * contactX >= 0 ? -1 : 1;
-  return { x: contactY * side, y: -contactX * side };
+  const dir = contactDirection(player, ball);
+  if (!dir) return false;
+  const ax = aimX - player.x;
+  const ay = aimY - player.y;
+  const len = Math.hypot(ax, ay);
+  if (len < 0.001) return false;
+  return dir.x * (ax / len) + dir.y * (ay / len) >= minDot;
 }
 
 function kickReach() {
@@ -871,28 +888,16 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
     dy = player.facingY || 0;
     dist = 1;
   }
-  // Humano: direção vem apenas da posição do jogador em relação à bola.
-  // Bots continuam usando a mira para escolher o lado do corpo.
-  const direction = player.bot ? resolveKickDirection(player, ball, input.aimX, input.aimY) : null;
-  const cx = direction?.x ?? dx / dist;
-  const cy = direction?.y ?? dy / dist;
+  // Humano e bot: direção, velocidade e trajetória saem apenas do vetor
+  // jogador → bola (posição de quem chuta, sem mira/cursor).
+  const cx = dx / dist;
+  const cy = dy / dist;
   const shotSpeed = PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * clamp(input.power, 0, 1);
   const oldBallVx = ball.vx;
   const oldBallVy = ball.vy;
-  if (player.bot) {
-    const tangentSpeed = (ball.vx - player.vx) * -cy + (ball.vy - player.vy) * cx;
-    const kickerVx = player.vx;
-    const kickerVy = player.vy;
-    ball.vx = cx * shotSpeed + kickerVx * 0.2 - cy * tangentSpeed * 0.08;
-    ball.vy = cy * shotSpeed + kickerVy * 0.2 + cx * tangentSpeed * 0.08;
-    const side = (kickerVx * -cy + kickerVy * cx) / 180;
-    ball.spin = clamp(side * 9 + tangentSpeed * 0.008, -14, 14);
-  } else {
-    // Humano: velocidade e trajetória saem apenas do vetor jogador → bola.
-    ball.vx = cx * shotSpeed;
-    ball.vy = cy * shotSpeed;
-    ball.spin = 0;
-  }
+  ball.vx = cx * shotSpeed;
+  ball.vy = cy * shotSpeed;
+  ball.spin = 0;
   limitVelocity(ball, PHYSICS.ballMaxSpeed);
   // Recuo derivado da variação de momentum realmente aplicada (3ª lei).
   const recoil = 0.32 * PHYSICS.ballMass / PHYSICS.playerMass;
@@ -928,9 +933,9 @@ function shotAim(player: GameActor, view: BotView, dir: number, theirGoalX: numb
   }
   const side = top >= bottom ? -1 : 1;
   const aim = withAimError(player, view.state, theirGoalX + dir * 8, side * (goalHalf - 15));
-  if (resolveKickDirection(player, view.state.ball, aim.x, aim.y)) return aim;
+  if (kickAlignedWith(player, view.state.ball, aim.x, aim.y)) return aim;
   const center = { x: theirGoalX, y: player.lane * 0.3 };
-  return resolveKickDirection(player, view.state.ball, center.x, center.y) ? center : null;
+  return kickAlignedWith(player, view.state.ball, center.x, center.y, 0.35) ? center : null;
 }
 
 interface PassOption { mate: GameActor; aimX: number; aimY: number; distance: number }
@@ -946,7 +951,7 @@ function findPassOption(player: GameActor, view: BotView, dir: number): PassOpti
     if (ahead < 70 || distance < 90 || distance > 520) continue;
     const aimX = mate.x + mate.vx * 0.18;
     const aimY = mate.y + mate.vy * 0.18;
-    if (!resolveKickDirection(player, view.state.ball, aimX, aimY)) continue;
+    if (!kickAlignedWith(player, view.state.ball, aimX, aimY)) continue;
     // Corredor: nenhum adversário em cima da linha de passe.
     const lineX = aimX - player.x;
     const lineY = aimY - player.y;
@@ -1098,7 +1103,7 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
   if (ball.x * dir < -hw * 0.1 || role === 3) {
     const clearX = player.x + dir * 420;
     const clearY = (ball.y >= 0 ? 1 : -1) * (hh - 56);
-    if (resolveKickDirection(player, ball, clearX, clearY)) {
+    if (kickAlignedWith(player, ball, clearX, clearY, 0.4)) {
       player.strikeIntent = 3;
       player.strikePower = 0.72;
       player.strikeAimX = clearX;
@@ -1118,17 +1123,12 @@ function updateBotPlan(player: GameActor, view: BotView) {
   player.think = reactionTime(player);
 }
 
-/** Traduz o plano em input: mira, potência e direção de navegação. */
-function botInput(player: GameActor, view: BotView): GameInput {
+/** Traduz o plano em input: potência e direção de navegação (sem mira). */
+function botInput(player: GameActor): GameInput {
   const move = driveTo(player, player.intentX, player.intentY, player.role === 0 ? 58 : 66, 5);
   if (player.strikeIntent > 0) {
     move.charging = true;
     move.power = player.strikePower;
-    move.aimX = player.strikeAimX;
-    move.aimY = player.strikeAimY;
-  } else {
-    move.aimX = view.state.ball.x;
-    move.aimY = view.state.ball.y;
   }
   return move;
 }
@@ -1221,7 +1221,7 @@ export function stepGame(
       else player.stall = 0;
       player.think -= delta;
       if (player.think <= 0) updateBotPlan(player, view);
-      tickInputs[player.id] = botInput(player, view);
+      tickInputs[player.id] = botInput(player);
     } else {
       tickInputs[player.id] = inputs[player.id] ?? emptyInput;
     }

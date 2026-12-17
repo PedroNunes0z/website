@@ -27,7 +27,9 @@ import {
   applyGoal,
   createBotGame,
   createOnlineGame,
+  DEFAULT_FIELD_THEME,
   goalMouth,
+  normalizeFieldTheme,
   pickTeamFlags,
   reconcileAuthoritativeState,
   resetPositions,
@@ -36,6 +38,8 @@ import {
   updateOnlineRoster,
   type BotCounts,
   type BotDifficulty,
+  type FieldPreset,
+  type FieldTheme,
   type GameActor,
   type GameInput,
   type GameObject,
@@ -90,6 +94,88 @@ async function readResponse<T>(response: Response, context: string): Promise<T> 
   return (parsed ?? {}) as T;
 }
 
+const fieldPresetOptions: Array<{ id: FieldPreset; label: string }> = [
+  { id: "classic", label: "Gramado" },
+  { id: "futsal", label: "Futsal" },
+  { id: "custom", label: "Personalizado" },
+];
+
+function FieldThemePreview({ value }: { value: FieldTheme }) {
+  const colors = fieldThemeColors(value);
+  return (
+    <span className="futbr-field-theme-preview" aria-hidden="true">
+      {[0, 1, 2, 3].map((index) => (
+        <i key={index} style={{ background: colors[index % 2] }} />
+      ))}
+    </span>
+  );
+}
+
+/** Seletor do campo: gramado clássico, quadra de futsal ou gramado com duas cores. */
+function FieldThemePicker({
+  value,
+  onChange,
+  label = "Campo",
+}: {
+  value: FieldTheme;
+  onChange: (theme: FieldTheme) => void;
+  label?: string;
+}) {
+  const theme = normalizeFieldTheme(value);
+  return (
+    <div className="futbr-field-theme">
+      <span className="futbr-field-theme-label">{label}</span>
+      <div className="futbr-segmented futbr-field-theme-presets" role="group" aria-label="Estilo do campo">
+        {fieldPresetOptions.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            className={theme.preset === option.id ? "active" : ""}
+            onClick={() => onChange(normalizeFieldTheme({ ...theme, preset: option.id }))}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      {theme.preset === "custom" && (
+        <div className="futbr-field-theme-colors">
+          <label>
+            <span>Gramado 1</span>
+            <input
+              type="color"
+              value={theme.colorA}
+              onChange={(event) => onChange(normalizeFieldTheme({ ...theme, preset: "custom", colorA: event.target.value }))}
+            />
+          </label>
+          <label>
+            <span>Gramado 2</span>
+            <input
+              type="color"
+              value={theme.colorB}
+              onChange={(event) => onChange(normalizeFieldTheme({ ...theme, preset: "custom", colorB: event.target.value }))}
+            />
+          </label>
+          <FieldThemePreview value={theme} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function fieldThemeLabel(value: FieldTheme) {
+  const theme = normalizeFieldTheme(value);
+  if (theme.preset === "futsal") return "Quadra de futsal";
+  if (theme.preset === "custom") return "Gramado personalizado";
+  return "Gramado clássico";
+}
+
+function fieldThemeColors(value: FieldTheme) {
+  const theme = normalizeFieldTheme(value);
+  if (theme.preset === "futsal") return ["#c98a4b", "#bd7d40"] as const;
+  if (theme.preset === "custom") return [theme.colorA, theme.colorB] as const;
+  return ["#2f9e44", "#2a9140"] as const;
+}
+
 function GameCanvas({
   game,
   mode,
@@ -98,6 +184,7 @@ function GameCanvas({
   playerId,
   ownerToken,
   training,
+  fieldTheme,
   onRoomUpdate,
   onExit,
 }: {
@@ -108,13 +195,14 @@ function GameCanvas({
   room: GameRoom | null;
   playerId: string | null;
   ownerToken: string | null;
+  fieldTheme: FieldTheme;
   onRoomUpdate: (room: GameRoom | null) => void;
   onExit: () => void;
 }) {
   const boardRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const rendererRef = useRef<GameRenderer | null>(null);
-  const stateRef = useRef<GameSnapshot>(createBotGame(bots));
+  const stateRef = useRef<GameSnapshot>(createBotGame(bots, undefined, fieldTheme));
   const roomRef = useRef(room);
   const inputRef = useRef<GameInput>({ x: 0, y: 0, kickSeq: 0, aimX: 0, aimY: 0, power: 0, spin: false, charging: false });
   const zoomRef = useRef(1);
@@ -205,8 +293,8 @@ function GameCanvas({
 
   useEffect(() => {
     stateRef.current = mode === "online" && roomRef.current
-      ? createOnlineGame(roomRef.current.players)
-      : createBotGame(bots);
+      ? createOnlineGame(roomRef.current.players, undefined, roomRef.current.fieldTheme ?? fieldTheme)
+      : createBotGame(bots, undefined, fieldTheme);
     rendererRef.current?.reset();
     chargingRef.current = false;
     inputRef.current.charging = false;
@@ -226,7 +314,7 @@ function GameCanvas({
     gameAudio.stopStomps();
     traumaRef.current = 0;
     if (mode === "bot") startCountdown(600);
-  }, [game, mode, bots, roomId, roomStatus, startCountdown]);
+  }, [game, mode, bots, roomId, roomStatus, startCountdown, fieldTheme]);
 
   useEffect(() => {
     const onFullscreenChange = () => setIsFullscreen(document.fullscreenElement === boardRef.current);
@@ -1131,6 +1219,7 @@ function GameCanvas({
 export function GameExperience({ game }: { game: GameId }) {
   const [mode, setMode] = useState<"bot" | "online">("bot");
   const [bots, setBots] = useState<BotCounts>({ blue: 1, orange: 2, difficulty: "normal" });
+  const [fieldTheme, setFieldTheme] = useState<FieldTheme>(() => normalizeFieldTheme(DEFAULT_FIELD_THEME));
   const [training, setTraining] = useState(false);
   const [name, setName] = useState(() => (typeof window === "undefined" ? "" : (sessionStorage.getItem("pedro-games-name") ?? "")));
   const [team, setTeam] = useState<GameTeam>("orange");
@@ -1278,7 +1367,7 @@ export function GameExperience({ game }: { game: GameId }) {
       const response = await fetch("/api/games/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ game, name: name.trim() }),
+        body: JSON.stringify({ game, name: name.trim(), fieldTheme: normalizeFieldTheme(fieldTheme) }),
       });
       const data = await readResponse<RoomResponse>(response, "POST /api/games/rooms (create)");
       console.info(`[FutBR:Room] Sala criada: ${data.room.id}, host=true`);
@@ -1416,6 +1505,9 @@ export function GameExperience({ game }: { game: GameId }) {
   const showSetup = screen === "setup";
   const showMatch = screen === "match";
   const activeBots: BotCounts = training ? { blue: 0, orange: 0, difficulty: "normal" } : bots;
+  // Em salas online o campo é o escolhido pelo criador; no local vale o seletor.
+  const canvasTheme = normalizeFieldTheme(mode === "online" && room?.fieldTheme ? room.fieldTheme : fieldTheme);
+  const canvasThemeKey = `${canvasTheme.preset}:${canvasTheme.colorA}:${canvasTheme.colorB}`;
 
   const bluePlayers = room?.players.filter((p) => p.team === "blue") ?? [];
   const orangePlayers = room?.players.filter((p) => p.team === "orange") ?? [];
@@ -1760,6 +1852,14 @@ export function GameExperience({ game }: { game: GameId }) {
                 </>
               )}
 
+              <div className="futbr-theme-row">
+                <div className="futbr-theme-copy">
+                  <span className="futbr-presets-label">Campo</span>
+                  <p>Gramado clássico, quadra de futsal ou gramado com duas cores à sua escolha.</p>
+                </div>
+                <FieldThemePicker value={fieldTheme} onChange={setFieldTheme} label="Estilo" />
+              </div>
+
               <div className="futbr-panel-footer">
                 <button
                   type="button"
@@ -1798,6 +1898,7 @@ export function GameExperience({ game }: { game: GameId }) {
                 <div className="futbr-action-box">
                   <strong>Nova sala</strong>
                   <p>Você entra como dono na equipe Verde e inicia quando todos estiverem prontos.</p>
+                  <FieldThemePicker value={fieldTheme} onChange={setFieldTheme} label="Campo da sala" />
                   <button
                     type="button"
                     className="game-primary-button"
@@ -1925,6 +2026,10 @@ export function GameExperience({ game }: { game: GameId }) {
                   </span>
                   <h2>#{room.id}</h2>
                   <p>{room.status === "waiting" ? "Compartilhe o código ou o link e aguarde pelo menos um jogador em cada lado." : "Partida em andamento."}</p>
+                  <span className="futbr-room-theme">
+                    <FieldThemePreview value={room.fieldTheme ?? DEFAULT_FIELD_THEME} />
+                    Campo: {fieldThemeLabel(room.fieldTheme ?? DEFAULT_FIELD_THEME)}
+                  </span>
                 </div>
                 <div className="game-room-actions">
                   <button type="button" className="game-secondary-button" onClick={() => void copyRoomCode(room.id)}>
@@ -2006,7 +2111,7 @@ export function GameExperience({ game }: { game: GameId }) {
 
       {showMatch && (mode === "bot" || room) && (
         <GameCanvas
-          key={`${game}-${mode}-${activeBots.blue}-${activeBots.orange}-${activeBots.difficulty ?? "normal"}-${room?.id ?? "local"}`}
+          key={`${game}-${mode}-${activeBots.blue}-${activeBots.orange}-${activeBots.difficulty ?? "normal"}-${room?.id ?? "local"}-${canvasThemeKey}`}
           game={game}
           mode={mode}
           training={training}
@@ -2014,6 +2119,7 @@ export function GameExperience({ game }: { game: GameId }) {
           room={room}
           playerId={playerId}
           ownerToken={ownerToken}
+          fieldTheme={canvasTheme}
           onRoomUpdate={onRoomUpdate}
           onExit={exitMatch}
         />

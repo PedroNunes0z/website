@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const game = gameFromString(body.game ?? "");
     if (!game || !isValidPlayerName(body.name)) return NextResponse.json({ error: "Informe jogo e nome válidos." }, { status: 400 });
-    return NextResponse.json(await createGameRoom(game, body.name.trim()), { status: 201 });
+    return NextResponse.json(await createGameRoom(game, body.name.trim(), body.fieldTheme), { status: 201 });
   } catch (error) {
     if (error instanceof Error && error.message === "STORAGE_NOT_CONFIGURED") {
       return NextResponse.json({ error: "As salas online precisam de Redis configurado." }, { status: 503 });

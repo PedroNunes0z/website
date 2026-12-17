@@ -1,5 +1,5 @@
 import { getRedis } from "@/lib/redis";
-import type { GameInput, GameSnapshot } from "@/lib/game-engine";
+import { normalizeFieldTheme, type FieldTheme, type GameInput, type GameSnapshot } from "@/lib/game-engine";
 
 export type GameId = "haxball";
 export type GameTeam = "blue" | "orange";
@@ -19,6 +19,8 @@ export interface GameRoom {
   createdAt: number;
   status: "waiting" | "playing";
   players: GameRoomPlayer[];
+  /** Campo escolhido pelo criador da sala. */
+  fieldTheme?: FieldTheme;
 }
 
 const ROOM_TTL_SECONDS = 60;
@@ -128,7 +130,7 @@ export async function acceptGameSnapshot(game: GameId, id: string, playerId: str
   };
 }
 
-export async function createGameRoom(game: GameId, name: string) {
+export async function createGameRoom(game: GameId, name: string, fieldTheme?: unknown) {
   const redis = getRedis();
   if (!redis) throw new Error("STORAGE_NOT_CONFIGURED");
 
@@ -143,6 +145,7 @@ export async function createGameRoom(game: GameId, name: string) {
     createdAt: now,
     status: "waiting",
     players: [{ id: playerId, name, team: "blue", joinedAt: now, lastSeen: now }],
+    fieldTheme: normalizeFieldTheme(fieldTheme),
   };
 
   await redis.set(roomKey(id), room, { ex: ROOM_TTL_SECONDS });
