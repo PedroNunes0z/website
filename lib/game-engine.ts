@@ -149,13 +149,15 @@ const GOAL_DWELL = 0.8;
  * exponencial, atrito de rolamento e efeito Magnus. É o preset "Controle".
  */
 const PHYSICS = {
-  playerMaxSpeed: 125,
-  playerAccel: 1050,
-  playerChargeAccel: 650,
+  playerMaxSpeed: 100,
+  playerAccel: 900,
+  playerChargeAccel: 600,
   playerDrag: 4.8,
   playerMass: 6.8,
-  kickMinSpeed: 180,
-  kickMaxSpeed: 720,
+  // Chute fraco no início da barra e forte só com carga alta: a velocidade
+  // cresce com o quadrado da carga (ver shotSpeedForPower).
+  kickMinSpeed: 55,
+  kickMaxSpeed: 760,
   ballMaxSpeed: 1200,
   ballMass: 1.15,
   ballDrag: 1.05,
@@ -180,6 +182,15 @@ const FIELD_RESTITUTION = PHYSICS.wallRestitution;
 const NET_RESTITUTION = 0.16;
 const MAX_BALL_SPEED = PHYSICS.ballMaxSpeed;
 const MAX_PLAYER_SPEED = PHYSICS.playerMaxSpeed;
+
+/**
+ * Velocidade da bola pelo preenchimento da barra de chute (0..1): com a barra
+ * baixa a bola sai bem fraquinha e só perto do topo o chute fica forte.
+ */
+export function shotSpeedForPower(power: number) {
+  const p = clamp(power, 0, 1);
+  return PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * p * p;
+}
 
 const SKILL_BY_DIFFICULTY: Record<BotDifficulty, number> = { easy: 0.36, normal: 0.68, hard: 0.92 };
 
@@ -578,7 +589,7 @@ function steer(player: GameActor, input: GameInput, dt: number, hw: number, hh: 
   player.vx *= drag;
   player.vy *= drag;
   const speedNow = Math.hypot(player.vx, player.vy);
-  // Acima do teto, o arrasto de recuperação é mais forte (voltar a 125 em
+  // Acima do teto, o arrasto de recuperação é mais forte (voltar a 100 em
   // ~0,4s), sem cortar o empurrão do impacto de forma abrupta.
   if (speedNow > max) {
     const recover = Math.exp(-9 * dt);
@@ -828,7 +839,9 @@ export function botShotPower(player: GameActor, state: GameSnapshot) {
   const hw = state.field.w / 2;
   const distance = Math.abs((player.team === "blue" ? hw : -hw) - state.ball.x);
   const variation = (Math.sin(state.elapsed * 3.7 + player.y * 0.02 + (hashId(player.id) % 31)) + 1) / 2;
-  return clamp(0.3 + 0.22 * (distance / state.field.w) + 0.22 * variation, 0.3, 0.74);
+  // Faixa mais alta que a antiga porque a velocidade agora cresce com o
+  // quadrado da carga; o bot mantém chutes médios a fortes.
+  return clamp(0.52 + 0.2 * (distance / state.field.w) + 0.22 * variation, 0.52, 0.86);
 }
 
 /**
@@ -892,7 +905,7 @@ function kick(state: GameSnapshot, player: GameActor, input: GameInput) {
   // jogador → bola (posição de quem chuta, sem mira/cursor).
   const cx = dx / dist;
   const cy = dy / dist;
-  const shotSpeed = PHYSICS.kickMinSpeed + (PHYSICS.kickMaxSpeed - PHYSICS.kickMinSpeed) * clamp(input.power, 0, 1);
+  const shotSpeed = shotSpeedForPower(input.power);
   const oldBallVx = ball.vx;
   const oldBallVy = ball.vy;
   ball.vx = cx * shotSpeed;
@@ -978,7 +991,7 @@ function findPassOption(player: GameActor, view: BotView, dir: number): PassOpti
 }
 
 function powerForPass(option: PassOption) {
-  return clamp(0.38 + (option.distance / 620) * 0.35, 0.38, 0.72);
+  return clamp(0.66 + (option.distance / 620) * 0.2, 0.66, 0.86);
 }
 
 
@@ -1093,7 +1106,7 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
   const aim = shotAim(player, view, dir, theirGoalX);
   if (aim) {
     player.strikeIntent = 1;
-    player.strikePower = role === 3 ? 0.74 : botShotPower(player, state);
+    player.strikePower = role === 3 ? 0.86 : botShotPower(player, state);
     player.strikeAimX = aim.x;
     player.strikeAimY = aim.y;
     return;

@@ -283,18 +283,43 @@ export class GameRenderer {
       const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
       return v - Math.floor(v);
     };
-    const drawStand = (x: number, y: number, w: number, h: number, seed: number) => {
+    const standEdge = futsal ? "#2c3d50" : "#2b3f33";
+    const aisleFill = futsal ? "#16212d" : "#15231b";
+    const drawStand = (x: number, y: number, w: number, h: number, fieldBelow: boolean, seed: number) => {
       if (w <= 0 || h <= 0) return;
       const stand = el("g", {}, group);
-      el("rect", { x, y, width: w, height: h, rx: 6, fill: standBase }, stand);
-      const levels = h >= 26 ? 3 : 2;
+      // Corpo da arquibancada, com cantos arredondados.
+      el("rect", { x, y, width: w, height: h, rx: 8, fill: standBase }, stand);
+      const levels = h >= 28 ? 3 : 2;
       const step = h / levels;
       const fanScale = clamp((step - 4) / 9.8, 0.5, 1);
+      const wallH = Math.min(4, Math.max(2.5, h * 0.08));
+      // Degraus: cada fileira é um patamar com o nariz marcado na borda
+      // voltada para o campo.
       for (let level = 0; level < levels; level++) {
+        const ry = y + level * step;
         el("rect", {
-          x: x + 2, y: y + level * step + 1, width: Math.max(0, w - 4), height: Math.max(0, step - 2),
-          fill: level % 2 === 0 ? rowA : rowB,
+          x: x + 2.5, y: ry + (level === 0 ? 2 : 1), width: Math.max(0, w - 5),
+          height: Math.max(0, step - 2), fill: level % 2 === 0 ? rowA : rowB,
         }, stand);
+        const noseY = fieldBelow ? ry + step - 1.5 : ry + 1.5;
+        el("line", {
+          x1: x + 4, y1: noseY, x2: x + w - 4, y2: noseY,
+          stroke: rail, "stroke-width": 1, "stroke-opacity": 0.55,
+        }, stand);
+      }
+      // Escadas de acesso dividem a arquibancada em setores.
+      const aisleCount = w > 260 ? Math.max(2, Math.round(w / 170)) : w > 110 ? 2 : 1;
+      const aisles: number[] = [];
+      for (let k = 1; k <= aisleCount; k++) aisles.push(x + (w * k) / (aisleCount + 1));
+      for (const ax of aisles) {
+        el("rect", { x: ax - 4, y: y + 2, width: 8, height: Math.max(0, h - 4), fill: aisleFill }, stand);
+        for (const lx of [ax - 4, ax + 4]) {
+          el("line", {
+            x1: lx, y1: y + 2, x2: lx, y2: y + h - 2,
+            stroke: rail, "stroke-width": 0.8, "stroke-opacity": 0.35,
+          }, stand);
+        }
       }
       // Torcida: cada torcedor tem corpo e cabeça, com cores, altura e
       // posição variadas. Os grupos ficam guardados para pular no gol.
@@ -302,10 +327,8 @@ export class GameRenderer {
       const count = Math.floor((w - 14) / gap);
       const startX = x + (w - count * gap) / 2 + gap / 2;
       for (let level = 0; level < levels; level++) {
-        const bandBottom = y + (level + 1) * step;
+        const bandBottom = y + (level + 1) * step - (fieldBelow ? wallH + 0.5 : 1.5);
         for (let i = 0; i < count; i++) {
-          // Corredor a cada ~26 lugares deixa a arquibancada respirar.
-          if (i % 26 === 13) continue;
           const h1 = rand(seed + level * 97.13 + i * 3.71);
           if (h1 > 0.94) continue;
           const h2 = rand(seed + 41.7 + level * 13.3 + i * 5.17);
@@ -313,7 +336,9 @@ export class GameRenderer {
           const h4 = rand(seed + 63.9 + level * 29.7 + i * 2.39);
           const h5 = rand(seed + 83.1 + level * 43.9 + i * 4.63);
           const fx = startX + i * gap + (h3 - 0.5) * 3;
-          const fy = bandBottom - 1.5 - h4 * 0.8;
+          // Nada de torcedor em cima da escada de acesso.
+          if (aisles.some((ax) => Math.abs(fx - ax) < 6.5)) continue;
+          const fy = bandBottom - h4 * 0.8;
           const bodyW = (4.4 + h3 * 0.9) * fanScale;
           const bodyH = (4.8 + h5 * 1.1) * fanScale;
           const bodyColor = crowd[Math.floor(h2 * crowd.length) % crowd.length];
@@ -336,12 +361,22 @@ export class GameRenderer {
           });
         }
       }
+      // Mureta frontal entre a torcida e o campo, com corrimão claro.
+      const frontY = fieldBelow ? y + h - wallH : y;
       el("rect", {
-        x, y, width: w, height: h, rx: 6, fill: "none", stroke: rail, "stroke-width": 1.5, "stroke-opacity": 0.75,
+        x: x + 1.5, y: frontY, width: Math.max(0, w - 3), height: wallH, fill: standEdge,
+      }, stand);
+      const railY = fieldBelow ? frontY + 0.4 : frontY + wallH - 0.4;
+      el("line", {
+        x1: x + 3, y1: railY, x2: x + w - 3, y2: railY,
+        stroke: rail, "stroke-width": 1.2, "stroke-opacity": 0.9,
+      }, stand);
+      el("rect", {
+        x, y, width: w, height: h, rx: 8, fill: "none", stroke: rail, "stroke-width": 1.5, "stroke-opacity": 0.8,
       }, stand);
     };
-    drawStand(-standHalfW, topOuter, standHalfW * 2, tbDepth, seedBase + 1);
-    drawStand(-standHalfW, -topOuter - tbDepth, standHalfW * 2, tbDepth, seedBase + 2);
+    drawStand(-standHalfW, topOuter, standHalfW * 2, tbDepth, true, seedBase + 1);
+    drawStand(-standHalfW, -topOuter - tbDepth, standHalfW * 2, tbDepth, false, seedBase + 2);
 
     // Quinas arredondadas: o mesmo raio recorta o piso e desenha a linha
     // de fundo, então grama e trave encaixam sem canto solto.
@@ -429,13 +464,17 @@ export class GameRenderer {
           const inset = cornerR * (1 - Math.SQRT1_2);
           const fx = cornerX - cx * inset;
           const fy = cornerY - cy * inset;
-          const poleH = Math.max(14, 26 * s);
+          // Proporção de bandeirinha de canto: haste esguia com cerca de
+          // 2,5% da largura do campo e flâmula ~0,6 da haste.
+          const poleH = Math.max(16, 32 * s);
           const topY = fy - poleH;
-          const flagLen = Math.max(9, 16 * s);
-          const flagH = Math.max(6, 11 * s);
+          const flagLen = Math.max(11, 20 * s);
+          const flagH = Math.max(8, 13 * s);
+          const poleW = Math.max(1.6, 2.2 * s);
+          el("circle", { cx: fx, cy: fy, r: Math.max(1.8, 2.4 * s), fill: "#f4f1e8" }, group);
           el("line", {
             x1: fx, y1: fy, x2: fx, y2: topY,
-            stroke: "#f4f1e8", "stroke-width": Math.max(1.6, 2.2 * s), "stroke-linecap": "round",
+            stroke: "#f4f1e8", "stroke-width": poleW, "stroke-linecap": "round",
           }, group);
           el("polygon", {
             points: `${fx.toFixed(1)},${topY.toFixed(1)} ${(fx - cx * flagLen).toFixed(1)},${(topY + flagH / 2).toFixed(1)} ${fx.toFixed(1)},${(topY + flagH).toFixed(1)}`,
