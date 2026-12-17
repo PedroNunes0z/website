@@ -149,8 +149,8 @@ const GOAL_DWELL = 0.8;
  * exponencial, atrito de rolamento e efeito Magnus. É o preset "Controle".
  */
 const PHYSICS = {
-  playerMaxSpeed: 100,
-  playerAccel: 900,
+  playerMaxSpeed: 112,
+  playerAccel: 960,
   playerChargeAccel: 600,
   playerDrag: 4.8,
   playerMass: 6.8,
@@ -638,7 +638,7 @@ function steer(player: GameActor, input: GameInput, dt: number, hw: number, hh: 
   player.vx *= drag;
   player.vy *= drag;
   const speedNow = Math.hypot(player.vx, player.vy);
-  // Acima do teto, o arrasto de recuperação é mais forte (voltar a 100 em
+  // Acima do teto, o arrasto de recuperação é mais forte (voltar a 112 em
   // ~0,4s), sem cortar o empurrão do impacto de forma abrupta.
   if (speedNow > max) {
     const recover = Math.exp(-9 * dt);

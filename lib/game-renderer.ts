@@ -386,25 +386,28 @@ export class GameRenderer {
         }
       }
 
-      // Torcida: cada torcedor tem corpo e cabeça, com cores, altura e
+      // Torcida: colunas fixas em coordenadas da arquibancada (u = -1..1),
+      // alinhadas em raios que convergem para o centro e afastam conforme a
+      // perspectiva. Cada torcedor tem corpo e cabeça, com cores, altura e
       // posição variadas. Os grupos ficam guardados para pular no gol.
       const gap = 10.5;
+      const colCount = Math.floor((outerHalf * 2 - 12) / gap);
       for (let level = 0; level < levels; level++) {
         const f = (level + 0.86) / levels;
         const halfHere = halfAt(f);
-        const count = Math.floor((halfHere * 2 - 12) / gap);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < colCount; i++) {
           const h1 = rand(seed + level * 97.13 + i * 3.71);
           if (h1 > 0.94) continue;
           const h2 = rand(seed + 41.7 + level * 13.3 + i * 5.17);
           const h3 = rand(seed + 19.3 + level * 57.1 + i * 7.77);
           const h4 = rand(seed + 63.9 + level * 29.7 + i * 2.39);
           const h5 = rand(seed + 83.1 + level * 43.9 + i * 4.63);
-          const fx = cx + (i - (count - 1) / 2) * gap + (h3 - 0.5) * 3;
+          // Coluna alinhada: a mesma posição u em todas as fileiras.
+          const u = ((i - (colCount - 1) / 2) * gap) / outerHalf;
+          const fx = cx + u * halfHere + (h3 - 0.5) * 1.6;
           // Nada de torcedor em cima da escada de acesso.
-          const u = (fx - cx) / halfHere;
           if (aisleU.some((au) => Math.abs(u - au) * halfHere < 6.5)) continue;
-          const fy = yAt(f) - h4 * 0.8;
+          const fy = yAt(f) - h4 * 0.4;
           const bodyW = (4.4 + h3 * 0.9) * fanScale;
           const bodyH = (4.8 + h5 * 1.1) * fanScale;
           const bodyColor = crowd[Math.floor(h2 * crowd.length) % crowd.length];
