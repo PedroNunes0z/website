@@ -6,7 +6,7 @@ import { getArticles } from "@/lib/articles";
 
 export const metadata: Metadata = {
   title: "Artigos",
-  description: "Artigos de Pedro Nunes sobre engenharia de software, arquitetura, backend, frontend e performance.",
+  description: "Artigos de Pedro Nunes sobre desenvolvimento web, arquitetura, banco de dados e performance.",
 };
 
 export const dynamic = "force-dynamic";
@@ -20,10 +20,10 @@ export default async function ArticlesPage() {
       <main className="inner-page">
         <section className="page-hero shell">
           <div className="section-kicker"><span>05</span><span>Artigos</span></div>
-          <h1>Ideias que sobrevivem ao deploy</h1>
+          <h1>Textos sobre desenvolvimento web</h1>
           <p>
-            Notas de campo sobre engenharia de software, arquitetura e as decisões que tornam
-            produtos digitais mais claros, rápidos e confiáveis.
+            Escrevo sobre arquitetura, banco de dados, cache, performance e outras decisões
+            do dia a dia de quem desenvolve.
           </p>
         </section>
         <section className="shell article-list-section" aria-label="Todos os artigos publicados">

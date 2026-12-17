@@ -28,7 +28,10 @@ export interface GameRenderOptions {
 }
 
 const NS = "http://www.w3.org/2000/svg";
-const FLAG_R = PLAYER_RADIUS;
+// Anel branco interno do jogador: a bandeira ocupa o disco de dentro e o
+// anel fecha a borda por dentro do raio total.
+const RING_W = 2;
+const FLAG_R = PLAYER_RADIUS - RING_W;
 const TEAM_SOFT: Record<GameTeam, string> = { blue: "#4fe08a", orange: "#fff0a0" };
 
 function clamp(value: number, min: number, max: number) {
@@ -95,9 +98,9 @@ export class GameRenderer {
     const pattern = el("pattern", { id: "g-net", width: 9, height: 9, patternUnits: "userSpaceOnUse" }, defs);
     el("path", { d: "M9 0H0V9", fill: "none", stroke: "rgba(255,255,255,0.38)", "stroke-width": 1 }, pattern);
     const flagClip = el("clipPath", { id: "g-flagclip" }, defs);
-    // Recorte no disco do jogador: a bandeira cobre até a borda, sem
-    // sobrar espaço vazio em volta do "corpo".
-    el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS }, flagClip);
+    // Recorte no disco interno do jogador: a bandeira vai um pouco para
+    // baixo do anel branco, sem fresta e sem sobrar espaço vazio.
+    el("circle", { cx: 0, cy: 0, r: FLAG_R + 0.5 }, flagClip);
     const ballClip = el("clipPath", { id: "g-ballclip" }, defs);
     el("circle", { cx: 0, cy: 0, r: BALL_RADIUS }, ballClip);
     // Recorte do gramado/quadra: acompanha as quinas arredondadas do campo.
@@ -203,95 +206,72 @@ export class GameRenderer {
     const rowB = futsal ? "#192533" : "#1b2b22";
     const rail = futsal ? "#3c5166" : "#3a5144";
     const crowd = futsal
-      ? ["#c9d6e3", "#ffd400", "#4fe08a", "#f2f5f7"]
-      : ["#ffd400", "#4fe08a", "#f2f5f7", "#a5d8ff"];
+      ? ["#c9d6e3", "#ffd400", "#4fe08a", "#f2f5f7", "#ff8d4f", "#ff6b6b"]
+      : ["#ffd400", "#4fe08a", "#f2f5f7", "#a5d8ff", "#ff8d4f", "#ff6b6b"];
 
     el("rect", { x: -VIEW_WIDTH / 2, y: -VIEW_HEIGHT / 2, width: VIEW_WIDTH, height: VIEW_HEIGHT, fill: outer }, group);
 
-    // Arquibancadas: arquibancada reta atrás de cada linha de fundo e duas
-    // laterais em cada lado, abertas na faixa dos gols.
+    // Arquibancadas só atrás das linhas laterais (topo e base). As cabeceiras
+    // ficam limpas: nada de arquibancada encostada nos gols.
     const edgeX = VIEW_WIDTH / 2 - 14;
     const edgeY = VIEW_HEIGHT / 2 - 14;
     const sideInnerX = hw + 12;
     const sideDepth = clamp(edgeX - sideInnerX, 0, 76);
     const outerSideX = sideInnerX + sideDepth;
-    const topInner = -(hh + 22);
-    const tbDepth = clamp(edgeY - Math.abs(topInner), 0, 62);
+    const topInner = -(hh + 12);
+    const tbDepth = clamp(edgeY - Math.abs(topInner), 0, 76);
     const topOuter = topInner - tbDepth;
-    const goalGap = GOAL_HALF + 14;
     const seedBase = Math.round(fw * 0.31 + fh * 0.17) + (futsal ? 101 : 7);
 
     const rand = (n: number) => {
       const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
       return v - Math.floor(v);
     };
-    const drawStand = (x: number, y: number, w: number, h: number, vertical: boolean, seed: number) => {
+    const drawStand = (x: number, y: number, w: number, h: number, seed: number) => {
       if (w <= 0 || h <= 0) return;
       const stand = el("g", {}, group);
       el("rect", { x, y, width: w, height: h, rx: 6, fill: standBase }, stand);
       const levels = 3;
-      const step = (vertical ? w : h) / levels;
+      const step = h / levels;
       for (let level = 0; level < levels; level++) {
-        if (vertical) {
-          el("rect", {
-            x: x + level * step + 1, y: y + 2, width: Math.max(0, step - 2), height: Math.max(0, h - 4),
-            fill: level % 2 === 0 ? rowA : rowB,
-          }, stand);
-        } else {
-          el("rect", {
-            x: x + 2, y: y + level * step + 1, width: Math.max(0, w - 4), height: Math.max(0, step - 2),
-            fill: level % 2 === 0 ? rowA : rowB,
-          }, stand);
-        }
+        el("rect", {
+          x: x + 2, y: y + level * step + 1, width: Math.max(0, w - 4), height: Math.max(0, step - 2),
+          fill: level % 2 === 0 ? rowA : rowB,
+        }, stand);
       }
-      const gap = 15;
-      if (vertical) {
-        const count = Math.floor((h - 14) / gap);
-        const startY = y + (h - count * gap) / 2 + gap / 2;
-        for (let level = 0; level < levels; level++) {
-          const cx = x + level * step + step / 2;
-          for (let i = 0; i < count; i++) {
-            const h1 = rand(seed + level * 97.13 + i * 3.71);
-            if (h1 > 0.62) continue;
-            const h2 = rand(seed + 41.7 + level * 13.3 + i * 5.17);
-            el("circle", {
-              cx: cx.toFixed(1), cy: (startY + i * gap).toFixed(1), r: 2.4,
-              fill: crowd[Math.floor(h2 * crowd.length) % crowd.length], opacity: 0.78,
-            }, stand);
-          }
-        }
-      } else {
-        const count = Math.floor((w - 14) / gap);
-        const startX = x + (w - count * gap) / 2 + gap / 2;
-        for (let level = 0; level < levels; level++) {
-          const cy = y + level * step + step / 2;
-          for (let i = 0; i < count; i++) {
-            // Corredores a cada ~18 lugares deixam a arquibancada respirar.
-            if (i % 18 === 0) continue;
-            const h1 = rand(seed + level * 97.13 + i * 3.71);
-            if (h1 > 0.62) continue;
-            const h2 = rand(seed + 41.7 + level * 13.3 + i * 5.17);
-            el("circle", {
-              cx: (startX + i * gap).toFixed(1), cy: cy.toFixed(1), r: 2.4,
-              fill: crowd[Math.floor(h2 * crowd.length) % crowd.length], opacity: 0.78,
-            }, stand);
-          }
+      // Torcida: fileiras cheias, com variação de cor, tamanho e posição para
+      // ler como gente e não como uma grade de bolinhas.
+      const gap = 10.5;
+      const count = Math.floor((w - 14) / gap);
+      const startX = x + (w - count * gap) / 2 + gap / 2;
+      for (let level = 0; level < levels; level++) {
+        const baseCy = y + level * step + step / 2;
+        for (let i = 0; i < count; i++) {
+          // Corredor a cada ~26 lugares deixa a arquibancada respirar.
+          if (i % 26 === 13) continue;
+          const h1 = rand(seed + level * 97.13 + i * 3.71);
+          if (h1 > 0.92) continue;
+          const h2 = rand(seed + 41.7 + level * 13.3 + i * 5.17);
+          const h3 = rand(seed + 19.3 + level * 57.1 + i * 7.77);
+          const h4 = rand(seed + 63.9 + level * 29.7 + i * 2.39);
+          const r = 2.2 + h3 * 0.75;
+          const jx = (h4 - 0.5) * 3.2;
+          const jy = (h3 - 0.5) * (step - r * 2 - 3);
+          el("circle", {
+            cx: (startX + i * gap + jx).toFixed(1),
+            cy: (baseCy + jy).toFixed(1),
+            r: r.toFixed(2),
+            fill: crowd[Math.floor(h2 * crowd.length) % crowd.length],
+            opacity: 0.94,
+          }, stand);
         }
       }
       el("rect", {
         x, y, width: w, height: h, rx: 6, fill: "none", stroke: rail, "stroke-width": 1.5, "stroke-opacity": 0.75,
       }, stand);
     };
-    drawStand(-outerSideX, topOuter, outerSideX * 2, tbDepth, false, seedBase + 1);
-    drawStand(-outerSideX, -topOuter - tbDepth, outerSideX * 2, tbDepth, false, seedBase + 2);
-    for (const side of [-1, 1] as const) {
-      const x = side < 0 ? -outerSideX : sideInnerX;
-      const topH = Math.abs(topInner + 6 + goalGap);
-      if (topH > 0) {
-        drawStand(x, topInner + 6, sideDepth, topH, true, seedBase + (side < 0 ? 3 : 4));
-        drawStand(x, goalGap, sideDepth, topH, true, seedBase + (side < 0 ? 5 : 6));
-      }
-    }
+    drawStand(-outerSideX, topOuter, outerSideX * 2, tbDepth, seedBase + 1);
+    drawStand(-outerSideX, -topOuter - tbDepth, outerSideX * 2, tbDepth, seedBase + 2);
 
     // Quinas arredondadas: o mesmo raio recorta o piso e desenha a linha
     // de fundo, então grama e trave encaixam sem canto solto.
@@ -375,12 +355,21 @@ export class GameRenderer {
           "stroke-width": boxW,
         }, lines);
         if (!futsal) {
-          const fx = cornerX - cx * 4 * s;
-          const fy = cornerY - cy * 4 * s;
-          const topY = fy - 17 * s;
-          el("line", { x1: fx, y1: fy, x2: fx, y2: topY, stroke: "#f4f1e8", "stroke-width": Math.max(1.5, 2 * s), "stroke-linecap": "round" }, group);
+          // Bandeirinha fincada na própria quina arredondada: haste para cima
+          // e flâmula apontando para dentro do campo.
+          const inset = cornerR * (1 - Math.SQRT1_2);
+          const fx = cornerX - cx * inset;
+          const fy = cornerY - cy * inset;
+          const poleH = Math.max(14, 26 * s);
+          const topY = fy - poleH;
+          const flagLen = Math.max(9, 16 * s);
+          const flagH = Math.max(6, 11 * s);
+          el("line", {
+            x1: fx, y1: fy, x2: fx, y2: topY,
+            stroke: "#f4f1e8", "stroke-width": Math.max(1.6, 2.2 * s), "stroke-linecap": "round",
+          }, group);
           el("polygon", {
-            points: `${fx.toFixed(1)},${topY.toFixed(1)} ${(fx - cx * 11 * s).toFixed(1)},${(topY + 4.5 * s).toFixed(1)} ${fx.toFixed(1)},${(topY + 9 * s).toFixed(1)}`,
+            points: `${fx.toFixed(1)},${topY.toFixed(1)} ${(fx - cx * flagLen).toFixed(1)},${(topY + flagH / 2).toFixed(1)} ${fx.toFixed(1)},${(topY + flagH).toFixed(1)}`,
             fill: "#ffd400",
           }, group);
         }
@@ -402,23 +391,26 @@ export class GameRenderer {
 
   private createPlayer(player: GameActor, flagKey: string): PlayerEls {
     const g = el("g", {}, this.playersG);
-    // Bandeira e fundo ficam dentro do mesmo recorte circular do jogador, sem
-    // contorno em volta. A imagem passa um pouco do raio para não deixar
-    // fresta de antialiasing na borda do disco.
+    // Bandeira e fundo ficam dentro do mesmo recorte circular do jogador. A
+    // imagem passa um pouco do raio interno para não deixar fresta de
+    // antialiasing; o anel branco é desenhado por cima, por dentro do disco.
     const disk = el("g", { "clip-path": "url(#g-flagclip)" }, g);
     const fallback = el("circle", {
       cx: 0, cy: 0, r: FLAG_R, fill: TEAM_SOFT[player.team],
     }, disk);
     // Bandeiras em /games/flags/4x3 têm proporção 4:3: cobre o círculo
-    // inteiro estendendo a largura na mesma proporção.
-    const bleed = 1;
-    const flagH = (FLAG_R + bleed) * 2;
+    // inteiro estendendo a largura na mesma proporção, com o recorte
+    // centralizado (xMidYMid slice) para nenhuma bandeira distorcer.
+    const flagH = (FLAG_R + 1.5) * 2;
     const flagW = flagH * (4 / 3);
     const flag = el("image", {
       x: -flagW / 2, y: -flagH / 2, width: flagW, height: flagH,
       preserveAspectRatio: "xMidYMid slice",
       href: `/games/flags/4x3/${flagKey}.svg`,
     }, disk);
+    el("circle", {
+      cx: 0, cy: 0, r: PLAYER_RADIUS - RING_W / 2, fill: "none", stroke: "#ffffff", "stroke-width": RING_W,
+    }, g);
     const flash = el("circle", { cx: 0, cy: 0, r: PLAYER_RADIUS + 1, fill: "#ffffff", opacity: 0 }, g);
     const nameEl = el("text", {
       y: -PLAYER_RADIUS - 14, "text-anchor": "middle", "font-size": 10, "font-weight": 600,

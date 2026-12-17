@@ -6,7 +6,7 @@ export const seedArticles: Article[] = [
     title: "Arquitetura que acompanha o crescimento do produto",
     slug: "arquitetura-que-acompanha-o-crescimento",
     excerpt:
-      "Decisões práticas para evoluir um produto web sem transformar a base de código em um freio.",
+      "Como organizar um produto web para que novas funcionalidades não fiquem lentas de implementar.",
     coverImage: "",
     tags: ["Arquitetura", "Next.js", "Performance"],
     status: "published",
@@ -18,7 +18,7 @@ export const seedArticles: Article[] = [
 
 Uma arquitetura útil torna as decisões importantes explícitas. Antes de escolher bibliotecas, identifique quais partes do produto mudam juntas, quais dados precisam permanecer consistentes e onde existem integrações externas.
 
-> O melhor desenho não é o mais sofisticado; é aquele que a equipe consegue explicar, observar e evoluir.
+> Um bom desenho é aquele que a equipe consegue explicar, observar e evoluir.
 
 ## Um contrato simples
 
@@ -89,7 +89,7 @@ Use nomes de chave versionados, TTL explícito e métricas de acerto. Para dados
     title: "O que uma PWA precisa entregar além da instalação",
     slug: "pwa-alem-da-instalacao",
     excerpt:
-      "Confiabilidade, acessibilidade e percepção de velocidade como requisitos centrais de uma experiência progressiva.",
+      "O que faz uma PWA continuar útil em redes instáveis e com teclado, mouse ou toque.",
     coverImage: "",
     tags: ["PWA", "UX", "Acessibilidade"],
     status: "published",
@@ -99,7 +99,7 @@ Use nomes de chave versionados, TTL explícito e métricas de acerto. Para dados
     readingTime: 4,
     content: `## Progressiva de verdade
 
-Instalar um ícone na tela inicial é apenas uma parte. Uma boa PWA continua compreensível em redes instáveis, preserva o foco do teclado, oferece estados de carregamento honestos e evita bloquear tarefas essenciais.
+Instalar um ícone na tela inicial é só uma parte. Uma boa PWA continua utilizável em redes instáveis, preserva o foco do teclado, avisa quando está carregando e não bloqueia tarefas essenciais.
 
 ## Checklist essencial
 

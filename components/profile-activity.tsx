@@ -236,7 +236,7 @@ function ReplyCard({ item }: { item: ProfileReplyItem }) {
 
       {item.parentBody ? (
         <blockquote className="profile-item-quote">
-          <span>Seu comentário:</span> “{excerptText(item.parentBody)}”
+          <span>Seu comentário:</span> &quot;{excerptText(item.parentBody)}&quot;
         </blockquote>
       ) : null}
 

@@ -13,7 +13,7 @@ type Props = {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const game = gameFromString((await params).game);
   if (!game) return {};
-  return { title: "FutBR | Pedro Nunes", description: "O futebol brasileiro de arena em página própria." };
+  return { title: "FutBR | Pedro Nunes", description: "Futebol de arena em 2D contra bots ou em salas públicas online." };
 }
 
 export default async function GamePage({ params, searchParams }: Props) {

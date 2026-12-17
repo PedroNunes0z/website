@@ -151,7 +151,7 @@ export function Header() {
 
             <div className="nav-actions">
               <a className="nav-cta" href="mailto:contato.pedronunes.dev@gmail.com">
-                <span>Vamos conversar</span>
+                <span>Contato</span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </a>
 
@@ -220,7 +220,7 @@ export function Header() {
                 href="mailto:contato.pedronunes.dev@gmail.com"
                 onClick={() => setOpen(false)}
               >
-                <span>Vamos conversar</span>
+                <span>Contato</span>
                 <ArrowUpRight size={15} aria-hidden="true" />
               </a>
 

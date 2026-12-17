@@ -63,7 +63,7 @@ export default async function AuthPage({ params, searchParams }: AuthPageProps) 
         />
         <div className="auth-eclipse-caption">
           <span>Pedro Nunes</span>
-          <p>Um único login para comentar, avaliar e responder no blog.</p>
+          <p>Entre para comentar, responder e avaliar os artigos.</p>
         </div>
       </div>
       <div className="auth-form-side">

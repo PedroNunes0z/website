@@ -145,21 +145,29 @@ vec3 eclipse(vec2 p, float time, out float order) {
 }
 
 vec4 tone(float t) {
-  float x = smoothstep(0.3, 1.0, t) * float(uCount - 1);
+  float lit = clamp((t - 0.3) / 0.7, 0.0, 1.0);
+  // O campo carrega a matiz (laranja → azul) e aqui entra a luz: as cores da
+  // rampa foram escolhidas com a mesma luminância de propósito, então sem esse
+  // gradiente a brasa e a têmpera pintam o mesmo valor e a forma desaparece.
+  float light = mix(0.18, 1.0, lit * lit * (3.0 - 2.0 * lit));
+  float x = lit * float(uCount - 1);
   int index = int(floor(x));
-  return vec4(mix(uRamp[index], uRamp[min(index + 1, uCount - 1)], fract(x)), smoothstep(0.0, 0.38, t));
+  vec3 hue = mix(uRamp[index], uRamp[min(index + 1, uCount - 1)], fract(x));
+  return vec4(hue * light, smoothstep(0.0, 0.38, t));
 }
 
 void main() {
   vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
   float time = uTime;
   vec2 q = p / uScale;
-  vec2 warp = vec2(
-    noise(q * 1.6 + uSeed + vec2(0.0, time * 0.3)),
-    noise(q * 1.6 + uSeed.yx + vec2(4.3, -time * 0.24))
-  ) - 0.5;
-  q += warp * uFlow * (uShape == 3 ? 0.04 : 0.18);
+  // O campo em si não pode se misturar em OKLab: com a rampa de luminância
+  // constante a cor final sai da luminância do campo (luma, mais abaixo).
+  q *= 1.0 + (noise(q * 0.9 + uSeed.yx + vec2(0.0, time * 0.05)) - 0.5) * uFlow * 0.35;
   float order = 0.0;
+  // Leste: aceso, coberto de campo — o texto senta por cima sem estourar.
+  // Oeste: apagado, escuro — a marca fica. A âncora é o x=0 do canvas; sem ela
+  // o clamp deixa uma faixa morta no topo esquerdo.
+  float gradient = clamp(0.45 + p.x * 0.4, 0.0, 1.0);
   vec3 shape;
   if (uShape == 0) shape = horizon(q, time, order);
   else if (uShape == 1) shape = pinch(q, time, order);
@@ -190,7 +198,12 @@ void main() {
   vec2 t = clamp(shape.xy * mix(0.7, 1.0, reveal), 0.0, 1.0);
   vec4 mixed = mix(tone(t.x), tone(t.y), shape.z);
   vec3 color = encode(labToRgb(mixed.rgb));
-  float alpha = mixed.a * reveal;
+  float depth = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  float span = max(mix(depth, t.y, 0.35), 0.0001);
+  // A forma só cobre onde o campo pega; a rampa entra como matiz e a luz vem
+  // do campo, então aqui a mistura é aritmética (ver tone()).
+  float coverage = mix(0.35, 1.05, clamp(span, 0.0, 1.0));
+  float alpha = mixed.a * reveal * mix(0.22, 1.0, gradient) * coverage;
   float dither = (hash12(gl_FragCoord.xy + uFrame * 13.7) - 0.5) / 255.0;
   outColor = clamp(vec4(color * alpha + dither, alpha + dither), 0.0, 1.0);
   outAux = vec4(reveal, scramble, 0.0, 1.0);
@@ -334,6 +347,9 @@ const compile = (gl, type, source) => {
   if (!shader) return null;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
+  if (process.env.NODE_ENV !== "production" && !gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    console.error("[GradientASCII] shader falhou", (gl.getShaderInfoLog(shader) || "").replace(/\0/g, ""));
+  }
   return shader;
 };
 

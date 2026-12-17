@@ -235,7 +235,7 @@ export function AdminDashboard({
       <header className="admin-header">
         <div>
           <p className="brand">Pedro Nunes<span>.</span></p>
-          <span className="admin-label">Editorial console</span>
+          <span className="admin-label">Painel editorial</span>
         </div>
         <nav aria-label="Ações administrativas">
           <button type="button" aria-pressed={tab === "articles"} onClick={() => setTab("articles")}>Artigos</button>

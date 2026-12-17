@@ -340,6 +340,21 @@ img { max-width: 100%; }
 .about-copy p { color: var(--text-2); font-size: 0.9375rem; line-height: 1.8; }
 .about-copy .about-lead { margin-top: 0; color: var(--orange); font-family: var(--display); font-size: clamp(1.25rem, 2vw, 1.75rem); font-weight: 500; line-height: 1.35; letter-spacing: -0.02em; }
 .about-copy .text-link { margin-top: 16px; }
+.resume-grid { margin-top: clamp(40px, 5vw, 64px); padding-top: clamp(32px, 4vw, 48px); display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(24px, 3vw, 40px); border-top: 1px solid var(--line); }
+.resume-col h3 { margin: 0 0 16px; color: var(--white); font-family: var(--mono); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+.resume-col h3::before { content: "// "; color: var(--sky); }
+.resume-item { padding-bottom: 16px; }
+.resume-item + .resume-item { padding-top: 16px; border-top: 1px solid var(--line); }
+.resume-item:last-child { padding-bottom: 0; }
+.resume-item strong { display: block; color: var(--white); font-family: var(--display); font-size: 1rem; font-weight: 500; }
+.resume-item strong a { color: inherit; text-decoration: underline; text-decoration-color: rgba(56, 189, 248, 0.4); text-underline-offset: 3px; transition: color 160ms var(--ease); }
+.resume-item strong a:hover { color: var(--sky); }
+.resume-item span { display: block; margin-top: 4px; color: var(--muted); font-family: var(--mono); font-size: 0.6875rem; line-height: 1.5; }
+.resume-item p { margin: 8px 0 0; color: var(--text-2); font-size: 0.8125rem; line-height: 1.65; }
+.resume-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; color: var(--text-2); font-size: 0.8125rem; line-height: 1.65; }
+.resume-list li { position: relative; padding-left: 14px; }
+.resume-list li::before { position: absolute; left: 0; content: "+"; color: var(--sky); font-family: var(--mono); font-size: 0.75rem; }
+.resume-list strong { color: var(--white); font-weight: 500; }
 
 .articles-section { border-top: 1px solid var(--line); }
 .article-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
@@ -462,6 +477,14 @@ img { max-width: 100%; }
 .article-aside strong { margin: 4px 0; color: var(--white); font-family: var(--display); font-size: 1rem; font-weight: 500; }
 
 .comments-section { padding-bottom: clamp(32px, 4vw, 48px); }
+.article-rating-bar { margin-bottom: 28px; padding: 18px 22px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; border: 1px solid var(--line); background: linear-gradient(155deg, var(--card) 0%, var(--bg-cool) 100%); }
+.article-rating-info { display: flex; flex-direction: column; gap: 6px; }
+.article-rating-summary { display: flex; align-items: baseline; gap: 8px; }
+.article-rating-summary svg.is-accent { color: var(--orange); align-self: center; }
+.article-rating-summary strong { color: var(--white); font-family: var(--mono); font-size: 1.5rem; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.article-rating-summary span { color: var(--muted); font-family: var(--mono); font-size: 0.75rem; }
+.article-rating-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.article-rating-notice { color: var(--sky); font-family: var(--mono); font-size: 0.75rem; }
 .comments-heading { padding: 24px 0; display: flex; justify-content: space-between; align-items: end; gap: 32px; border-top: 1px solid var(--line); }
 .comments-heading h2 { margin: 6px 0 8px; font-family: var(--display); font-size: clamp(1.625rem, 3.5vw, 2.5rem); font-weight: 500; line-height: 1.05; letter-spacing: -0.03em; }
 .comments-heading h2 span, .comments-rating svg { color: var(--orange); }
@@ -1177,6 +1200,7 @@ img { max-width: 100%; }
   .project-grid { grid-template-columns: 1fr; }
   .capability-card { min-height: 320px; }
   .impact-grid, .about-grid { grid-template-columns: 1fr; }
+  .resume-grid { grid-template-columns: 1fr; }
   .impact-story { padding-right: 0; }
   .article-grid { grid-template-columns: 1fr 1fr; }
   .article-card:last-child { grid-column: 1 / -1; max-width: calc(50% - 12px); }

@@ -6,7 +6,7 @@ import { Header } from "@/components/header";
 
 export const metadata: Metadata = {
   title: "Games | Pedro Nunes",
-  description: "FutBR em partidas contra bots com IA tática ou salas públicas online.",
+  description: "FutBR: futebol de arena 2D contra bots ou em salas públicas online.",
 };
 
 export default function GamesPage() {
@@ -15,8 +15,8 @@ export default function GamesPage() {
       <Header />
       <main className="games-page shell">
         <div className="games-intro">
-          <h1>Jogos com código e competição</h1>
-          <p>Um jogo de arena para enfrentar bots ou entrar em salas públicas. Escolha o campo e comece a partida.</p>
+          <h1>Jogos para jogar no navegador</h1>
+          <p>FutBR é um futebol de arena em 2D. Jogue contra bots com dificuldade ajustável ou entre em salas públicas online.</p>
         </div>
         <div className="games-grid">
           <Link className="game-card" href="/futbr">

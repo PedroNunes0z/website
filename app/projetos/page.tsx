@@ -7,7 +7,7 @@ import { getProjects } from "@/lib/projects";
 
 export const metadata: Metadata = {
   title: "Projetos",
-  description: "Projetos de Pedro Nunes: sistemas em produção, arquitetura, performance e produto.",
+  description: "Projetos de Pedro Nunes, com foco em desenvolvimento web, performance e banco de dados.",
 };
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export default async function ProjectsPage() {
         <section className="page-hero shell">
           <div className="section-kicker"><span>03</span><span>Projetos</span></div>
           <h1>Projetos em produção</h1>
-          <p>Sistemas reais, do conceito ao deploy: arquitetura, performance e decisões de produto.</p>
+          <p>Coisas que construí e coloquei no ar, com o contexto e as tecnologias de cada uma.</p>
         </section>
         <section className="shell article-list-section" aria-label="Todos os projetos">
           <div className="project-grid">

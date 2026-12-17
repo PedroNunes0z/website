@@ -223,12 +223,12 @@ export function AuthForm({
     <div className={compact ? "auth-form auth-form-compact" : "auth-form"}>
       {!compact && (
         <>
-          <p className="auth-form-overline">{mode === "sign-in" ? "Bem-vindo de volta" : "Reserve seu nome"}</p>
+          <p className="auth-form-overline">{mode === "sign-in" ? "Bem-vindo de volta" : "Crie sua conta"}</p>
           <h1 className="auth-form-title">
             {mode === "sign-in" ? "Entrar" : "Criar conta"}
             <span>.</span>
           </h1>
-          <p className="auth-form-note">Login libera comentários, respostas e avaliações. Seu e-mail não aparece publicamente.</p>
+          <p className="auth-form-note">A conta serve para comentar, responder e avaliar artigos. Seu e-mail não aparece publicamente.</p>
         </>
       )}
       <Providers next={next} initialError={initialError} />

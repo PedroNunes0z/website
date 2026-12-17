@@ -20,7 +20,7 @@ export default async function AdminLoginPage({
       <section className="login-panel">
         <Link className="brand" href="/">Pedro Nunes<span>.</span></Link>
         <div>
-          <h1>Conteúdo em órbita</h1>
+          <h1>Painel editorial</h1>
           <p>Entre para criar, revisar e publicar artigos.</p>
         </div>
         <LoginForm destination={from} />

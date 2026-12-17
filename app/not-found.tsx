@@ -13,7 +13,7 @@ export default function NotFound() {
           <AsciiField shape="horizon" />
         </div>
         <span>404</span>
-        <h1>Esta rota saiu da órbita</h1>
+        <h1>Página não encontrada</h1>
         <p>O conteúdo pode ter mudado de endereço ou ainda não foi publicado.</p>
         <Link className="button button-primary" href="/"><ArrowLeft aria-hidden="true" /> Voltar ao início</Link>
       </main>

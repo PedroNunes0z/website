@@ -3,7 +3,7 @@ import { GameExperience } from "@/components/game-experience";
 
 export const metadata: Metadata = {
   title: "FutBR | Pedro Nunes",
-  description: "O futebol brasileiro de arena: jogue contra bots ou em salas públicas online.",
+  description: "Futebol de arena em 2D: jogue contra bots ou em salas públicas online.",
 };
 
 /**

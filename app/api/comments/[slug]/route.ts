@@ -27,8 +27,20 @@ const commentLimiter = redis
 const createCommentSchema = z.object({
   content: z.string().trim().min(2).max(2000),
   parentId: z.string().trim().min(1).max(64).optional(),
-  rating: z.number().int().min(1).max(5).optional(),
 });
+
+const rateArticleSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+});
+
+function summarizeRatings(ratings: Record<string, number>, userId?: string) {
+  const values = Object.values(ratings).map(Number).filter((value) => Number.isInteger(value) && value >= 1 && value <= 5);
+  return {
+    count: values.length,
+    average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0,
+    mine: userId ? Number(ratings[userId] ?? 0) : 0,
+  };
+}
 
 async function articleFor(context: Context) {
   const { slug } = await context.params;
@@ -54,7 +66,6 @@ export async function GET(_request: NextRequest, context: Context) {
     data = { comments: [], ratings: {} };
   }
   const [user, admin] = await Promise.all([getNeonUser(), isAdminSession()]);
-  const values = Object.values(data.ratings).map(Number).filter((value) => Number.isInteger(value) && value >= 1 && value <= 5);
   const comments = data.comments.map((comment) => ({
     id: comment.id, authorName: comment.authorName, body: comment.body,
     imageUrl: comment.imageUrl, parentId: comment.parentId, createdAt: comment.createdAt,
@@ -62,9 +73,32 @@ export async function GET(_request: NextRequest, context: Context) {
   }));
   return NextResponse.json({
     comments,
-    rating: { count: values.length, average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0, mine: user ? Number(data.ratings[user.id] ?? 0) : 0 },
+    rating: summarizeRatings(data.ratings, user?.id),
     user: user ? { id: user.id, name: displayName(user) } : null,
   }, { headers: { "Cache-Control": "no-store" } });
+}
+
+export async function PUT(request: NextRequest, context: Context) {
+  if (!isSameOrigin(request)) return NextResponse.json({ error: "Origem inválida." }, { status: 403 });
+  const user = await getNeonUser();
+  if (!user) return NextResponse.json({ error: "Entre na sua conta para avaliar este artigo." }, { status: 401 });
+  const article = await articleFor(context);
+  if (!article) return NextResponse.json({ error: "Artigo não encontrado." }, { status: 404 });
+
+  const parsed = rateArticleSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Escolha uma nota entre 1 e 5 estrelas." }, { status: 400 });
+  }
+
+  const saved = await saveRating(article.id, user.id, parsed.data.rating);
+  if (!saved) {
+    return NextResponse.json({ error: "Serviço de avaliações indisponível no momento." }, { status: 503 });
+  }
+
+  const data = await listComments(article.id).catch(() => ({ comments: [], ratings: { [user.id]: parsed.data.rating } }));
+  return NextResponse.json({
+    rating: summarizeRatings({ ...data.ratings, [user.id]: parsed.data.rating }, user.id),
+  });
 }
 
 export async function POST(request: NextRequest, context: Context) {
@@ -105,11 +139,9 @@ export async function POST(request: NextRequest, context: Context) {
     }
   }
 
-  const ratingRaw = String(form.get("rating") ?? "");
   const parsed = createCommentSchema.safeParse({
     content: String(form.get("body") ?? ""),
     parentId: String(form.get("parentId") ?? "").trim() || undefined,
-    rating: ratingRaw === "" ? undefined : Number(ratingRaw),
   });
   if (!parsed.success) {
     const onContent = parsed.error.issues[0]?.path[0] === "content";
@@ -118,7 +150,7 @@ export async function POST(request: NextRequest, context: Context) {
       { status: 400 },
     );
   }
-  const { content: body, parentId, rating } = parsed.data;
+  const { content: body, parentId } = parsed.data;
   const image = form.get("image");
 
   if (parentId) {
@@ -168,15 +200,6 @@ export async function POST(request: NextRequest, context: Context) {
       return NextResponse.json({ error: "Comentários estão indisponíveis: o banco não está configurado neste deploy." }, { status: 503 });
     }
     return NextResponse.json({ error: "Não foi possível salvar o comentário agora. Tente novamente." }, { status: 503 });
-  }
-
-  if (rating !== undefined && !parentId) {
-    // A nota é um extra: se o Redis falhar, o comentário publicado continua válido.
-    try {
-      await saveRating(article.id, user.id, rating);
-    } catch (error) {
-      console.warn("[comments/post] nota não registrada", describeError(error));
-    }
   }
 
   return NextResponse.json({ ok: true }, { status: 201 });
