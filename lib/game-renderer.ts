@@ -76,8 +76,16 @@ interface PlayerEls {
   phase: number;
 }
 
-interface CornerFlag {
+interface CornerFlagCell {
   poly: SVGPolygonElement;
+  j0: number;
+  j1: number;
+  k0: number;
+  k1: number;
+}
+
+interface CornerFlag {
+  cells: CornerFlagCell[];
   fx: number;
   topY: number;
   cx: number;
@@ -216,26 +224,29 @@ export class GameRenderer {
     this.updateEffects(now);
   }
 
-  /** Bandeirinhas de canto: a flâmula ondula como pano ao vento. */
+  /** Bandeirinhas de canto quadriculadas: as células ondulam como pano ao vento. */
   private updateCornerFlags(now: number) {
     if (this.cornerFlags.length === 0) return;
     const reduced = prefersReducedMotion();
     for (const cf of this.cornerFlags) {
       const t = now * 2.6 + cf.phase;
-      const wave = reduced ? 0 : Math.sin(t) * cf.flagH * 0.16;
-      const wave2 = reduced ? 0 : Math.sin(t - 0.9) * cf.flagH * 0.12;
-      const left = cf.fx;
-      const top = cf.topY;
-      const bot = cf.topY + cf.flagH;
-      const midX = cf.fx - cf.cx * cf.flagLen * 0.55;
-      const tipX = cf.fx - cf.cx * cf.flagLen;
-      cf.poly.setAttribute("points", [
-        `${left.toFixed(1)},${top.toFixed(1)}`,
-        `${midX.toFixed(1)},${(top + cf.flagH * 0.18 + wave2 * 0.5).toFixed(1)}`,
-        `${tipX.toFixed(1)},${(top + cf.flagH * 0.5 + wave).toFixed(1)}`,
-        `${midX.toFixed(1)},${(top + cf.flagH * 0.82 - wave2 * 0.4).toFixed(1)}`,
-        `${left.toFixed(1)},${bot.toFixed(1)}`,
-      ].join(" "));
+      const point = (j: number, k: number) => {
+        // A onda cresce em direção à ponta (j = 1) para o pano parecer preso à haste.
+        const wave = reduced
+          ? 0
+          : (Math.sin(t - j * 3.2) * 0.18 + Math.sin(t * 0.7 - j * 1.4) * 0.06) * cf.flagH * j;
+        const x = cf.fx - cf.cx * cf.flagLen * j;
+        const y = cf.topY + cf.flagH * k + wave;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      };
+      for (const cell of cf.cells) {
+        cell.poly.setAttribute("points", [
+          point(cell.j0, cell.k0),
+          point(cell.j1, cell.k0),
+          point(cell.j1, cell.k1),
+          point(cell.j0, cell.k1),
+        ].join(" "));
+      }
     }
   }
 
@@ -392,8 +403,12 @@ export class GameRenderer {
       // posição variadas. Os grupos ficam guardados para pular no gol.
       const gap = 10.5;
       const colCount = Math.floor((outerHalf * 2 - 12) / gap);
+      // Na arquibancada de cima o corpo cresce para trás (para o topo do
+      // estádio); por isso a fileira ancora mais perto do campo, para o
+      // torcedor caber dentro do degrau e da arquibancada.
+      const fanBias = fieldBelow ? 0.26 : 0.86;
       for (let level = 0; level < levels; level++) {
-        const f = (level + 0.86) / levels;
+        const f = (level + fanBias) / levels;
         const halfHere = halfAt(f);
         for (let i = 0; i < colCount; i++) {
           const h1 = rand(seed + level * 97.13 + i * 3.71);
@@ -413,14 +428,24 @@ export class GameRenderer {
           const bodyColor = crowd[Math.floor(h2 * crowd.length) % crowd.length];
           const headColor = skin[Math.floor(h5 * skin.length) % skin.length];
           const fan = el("g", { transform: `translate(${fx.toFixed(1)} ${fy.toFixed(1)})` }, stand);
-          // Corpo (tronco) e cabeça apoiada no topo, com leve sobreposição.
-          el("rect", {
+          const body = el("rect", {
             x: (-bodyW / 2).toFixed(2), y: (-bodyH).toFixed(2),
             width: bodyW.toFixed(2), height: bodyH.toFixed(2), rx: (bodyW / 2).toFixed(2),
             fill: bodyColor,
           }, fan);
           const headR = (1.85 + h3 * 0.35) * fanScale;
-          el("circle", { cx: 0, cy: (-bodyH - headR + 0.5 * fanScale).toFixed(2), r: headR.toFixed(2), fill: headColor }, fan);
+          const head = el("circle", { cx: 0, cy: (-bodyH - headR + 0.5 * fanScale).toFixed(2), r: headR.toFixed(2), fill: headColor }, fan);
+          // Arquibancada de baixo (fieldBelow = false, campo acima): cabeça
+          // primeiro e corpo depois, para o corpo cobrir a parte de baixo da
+          // cabeça, conforme a perspectiva de quem olha o campo. Arquibancada
+          // de cima (fieldBelow = true): corpo primeiro e cabeça depois, com a
+          // cabeça à frente (torcida de frente para o gramado).
+          if (fieldBelow) {
+            fan.appendChild(body);
+            fan.appendChild(head);
+          } else {
+            fan.insertBefore(head, body);
+          }
           this.crowdFans.push({
             g: fan,
             x: Number(fx.toFixed(1)),
@@ -544,12 +569,28 @@ export class GameRenderer {
             x1: fx, y1: fy, x2: fx, y2: topY,
             stroke: "#f4f1e8", "stroke-width": poleW, "stroke-linecap": "round",
           }, group);
-          const poly = el("polygon", {
-            points: `${fx.toFixed(1)},${topY.toFixed(1)} ${(fx - cx * flagLen).toFixed(1)},${(topY + flagH / 2).toFixed(1)} ${fx.toFixed(1)},${(topY + flagH).toFixed(1)}`,
-            fill: "#ffd400",
-          }, group);
+          // Bandeira quadriculada laranja e amarelo: 4x3 células que ondulam juntas.
+          const cols = 4;
+          const rows = 3;
+          const cells: CornerFlagCell[] = [];
+          for (let col = 0; col < cols; col++) {
+            for (let row = 0; row < rows; row++) {
+              const poly = el("polygon", {
+                fill: (col + row) % 2 === 0 ? "#ff8d4f" : "#ffd400",
+                stroke: "rgba(0,0,0,0.12)",
+                "stroke-width": 0.4,
+              }, group);
+              cells.push({
+                poly,
+                j0: col / cols,
+                j1: (col + 1) / cols,
+                k0: row / rows,
+                k1: (row + 1) / rows,
+              });
+            }
+          }
           this.cornerFlags.push({
-            poly, fx, topY, cx, flagLen, flagH,
+            cells, fx, topY, cx, flagLen, flagH,
             phase: (cx > 0 ? 0.6 : 0) + (cy > 0 ? 1.1 : 0),
           });
         }
