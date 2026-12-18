@@ -1,8 +1,8 @@
 import type { GameActor, GameSnapshot } from "@/lib/game-engine";
 import type { GameTeam } from "@/lib/games";
 import {
-  BALL_RADIUS, GOAL_DEPTH, GOAL_HALF, PLAYER_RADIUS, VIEW_HEIGHT, VIEW_WIDTH,
-  normalizeFieldTheme, stadiumBounds, type FieldTheme,
+  BALL_RADIUS, PLAYER_RADIUS, POST_RADIUS, VIEW_HEIGHT, VIEW_WIDTH,
+  goalDepthFor, goalHalfFor, normalizeFieldTheme, stadiumBounds, type FieldTheme,
 } from "@/lib/game-engine";
 
 /**
@@ -507,11 +507,13 @@ export class GameRenderer {
     }
 
     const lines = el("g", { fill: "none", stroke: lineColor, "stroke-opacity": 0.95, "stroke-linecap": "round" }, group);
-    const mainW = Math.max(3, 4 * s);
-    const boxW = Math.max(3, 3.5 * s);
+    // Traço proporcional à largura (~0,65% do campo, como na referência).
+    const mainW = Math.max(3, 8 * s);
+    const boxW = Math.max(2.5, 6.5 * s);
     el("rect", { x: -hw, y: -hh, width: fw, height: fh, rx: cornerR, "stroke-width": mainW }, lines);
     el("line", { x1: 0, y1: -hh, x2: 0, y2: hh, "stroke-width": mainW }, lines);
-    el("circle", { cx: 0, cy: 0, r: 75 * s, "stroke-width": mainW }, lines);
+    // Círculo central ~10% da largura do campo, como na referência.
+    el("circle", { cx: 0, cy: 0, r: fw * 0.1015, "stroke-width": mainW }, lines);
     el("circle", { cx: 0, cy: 0, r: 5, fill: lineColor, stroke: "none" }, lines);
 
     const bigDepth = 140 * sx;
@@ -597,15 +599,17 @@ export class GameRenderer {
       }
     }
 
-    // Gol: rede atrás da linha, contorno fino e duas traves.
+    // Gol: rede atrás da linha, contorno fino e duas traves, proporcionais ao campo.
+    const goalHalf = goalHalfFor(fw);
+    const goalDepth = goalDepthFor(fw);
     for (const side of [-1, 1] as const) {
       const mouthX = side * hw;
-      const x0 = Math.min(mouthX, mouthX + side * GOAL_DEPTH);
-      el("rect", { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: futsal ? "rgba(6, 10, 16, 0.5)" : "rgba(6, 20, 12, 0.45)" }, group);
-      el("rect", { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: "url(#g-net)", opacity: 0.6 }, group);
-      el("rect", { x: x0, y: -GOAL_HALF, width: GOAL_DEPTH, height: GOAL_HALF * 2, fill: "none", stroke: lineColor, "stroke-width": 2.5 }, group);
-      for (const y of [-GOAL_HALF, GOAL_HALF]) {
-        el("circle", { cx: mouthX, cy: y, r: 5, fill: lineColor }, group);
+      const x0 = Math.min(mouthX, mouthX + side * goalDepth);
+      el("rect", { x: x0, y: -goalHalf, width: goalDepth, height: goalHalf * 2, fill: futsal ? "rgba(6, 10, 16, 0.5)" : "rgba(6, 20, 12, 0.45)" }, group);
+      el("rect", { x: x0, y: -goalHalf, width: goalDepth, height: goalHalf * 2, fill: "url(#g-net)", opacity: 0.6 }, group);
+      el("rect", { x: x0, y: -goalHalf, width: goalDepth, height: goalHalf * 2, fill: "none", stroke: lineColor, "stroke-width": 2.5 }, group);
+      for (const y of [-goalHalf, goalHalf]) {
+        el("circle", { cx: mouthX, cy: y, r: POST_RADIUS, fill: lineColor }, group);
       }
     }
   }

@@ -137,8 +137,16 @@ export const BALL_RADIUS = 8;
 export const PLAYER_RADIUS = 16;
 export const TARGET_SCORE = 5;
 
-export const GOAL_DEPTH = 52;
-export const GOAL_HALF = 66;
+/**
+ * Proporções do mapa de referência (1x1 e 2x2): campo ~2,18:1, gol com 20,6%
+ * da largura do campo, profundidade de 6,9% e trave pequena.
+ */
+export function goalHalfFor(fw: number) {
+  return fw * 0.103;
+}
+export function goalDepthFor(fw: number) {
+  return fw * 0.069;
+}
 const SUBSTEPS = 4;
 const GOAL_DWELL = 0.8;
 
@@ -177,7 +185,7 @@ const PHYSICS = {
  * disparando só uma vez por chute.
  */
 const KICK_BUFFER = 0.17;
-const POST_RADIUS = 8;
+export const POST_RADIUS = 4.5;
 const FIELD_RESTITUTION = PHYSICS.wallRestitution;
 const NET_RESTITUTION = 0.16;
 const MAX_BALL_SPEED = PHYSICS.ballMaxSpeed;
@@ -201,12 +209,16 @@ const TEAM_FLAG_POOL = [
   "hr", "be", "ch", "se", "gb", "ca", "no", "dk",
 ];
 
-/** Campo proporcional ao tamanho dos times: quanto menos gente, menor o mapa. */
+/**
+ * Campo proporcional ao tamanho dos times: quanto menos gente, menor o mapa.
+ * Como na referência, 1x1 e 2x2 usam o mesmo mapa, com proporção ~2,18:1
+ * (800x367): com os raios atuais de jogador (16) e bola (8), isso dá ~2% e
+ * ~1% da largura do campo, iguais à referência.
+ */
 export function fieldFor(totalPlayers: number): FieldSize {
-  if (totalPlayers <= 2) return { w: 560, h: 320 };
-  if (totalPlayers <= 4) return { w: 640, h: 360 };
-  if (totalPlayers <= 6) return { w: 800, h: 450 };
-  if (totalPlayers <= 8) return { w: 920, h: 520 };
+  if (totalPlayers <= 4) return { w: 800, h: 367 };
+  if (totalPlayers <= 6) return { w: 920, h: 422 };
+  if (totalPlayers <= 8) return { w: 1040, h: 477 };
   return { ...FULL_FIELD };
 }
 
@@ -269,8 +281,8 @@ interface Segment { x1: number; y1: number; x2: number; y2: number }
 // Geometria física: a lateral tem abertura real para o gol; a bola rebate na
 // rede e nas traves em vez de atravessar a borda.
 function walls(hw: number, hh: number): Segment[] {
-  const depth = GOAL_DEPTH;
-  const goal = GOAL_HALF;
+  const depth = goalDepthFor(hw * 2);
+  const goal = goalHalfFor(hw * 2);
   const mouth = goalMouth(hw);
   return [
     { x1: -mouth - depth, y1: -hh, x2: mouth + depth, y2: -hh },
@@ -357,7 +369,7 @@ function collidePost(circle: GameObject, radius: number, x: number, y: number, r
 }
 
 function ballInsideNet(ball: GameObject, hw: number) {
-  return Math.abs(ball.x) > goalMouth(hw) && Math.abs(ball.y) < GOAL_HALF;
+  return Math.abs(ball.x) > goalMouth(hw) && Math.abs(ball.y) < goalHalfFor(hw * 2);
 }
 
 // Tecido da rede: além do rebote fraco nas paredes da rede, o pano segura a
@@ -379,6 +391,9 @@ function keepBallInBounds(ball: GameObject, hw: number, hh: number) {
   const restitution = FIELD_RESTITUTION;
   const netRestitution = NET_RESTITUTION;
   const mouth = goalMouth(hw);
+  const fw = hw * 2;
+  const goalHalf = goalHalfFor(fw);
+  const goalDepth = goalDepthFor(fw);
   if (ball.y < -hh + BALL_RADIUS) {
     ball.y = -hh + BALL_RADIUS;
     ball.vy = Math.abs(ball.vy) * restitution;
@@ -386,7 +401,7 @@ function keepBallInBounds(ball: GameObject, hw: number, hh: number) {
     ball.y = hh - BALL_RADIUS;
     ball.vy = -Math.abs(ball.vy) * restitution;
   }
-  const goalClearance = GOAL_HALF - BALL_RADIUS;
+  const goalClearance = goalHalf - BALL_RADIUS;
   if (Math.abs(ball.y) >= goalClearance) {
     if (ball.x < -mouth + BALL_RADIUS) {
       ball.x = -mouth + BALL_RADIUS;
@@ -399,7 +414,7 @@ function keepBallInBounds(ball: GameObject, hw: number, hh: number) {
     // Fundo da rede. Quem não é o host só congela quando o snapshot do host
     // traz o gelo do gol (até ~80 ms depois), então sem este limite a bola
     // atravessaria o gol e sairia de campo nesse intervalo.
-    const back = mouth + GOAL_DEPTH - BALL_RADIUS;
+    const back = mouth + goalDepth - BALL_RADIUS;
     if (ball.x > back) {
       ball.x = back;
       ball.vx = -Math.abs(ball.vx) * netRestitution;
@@ -692,7 +707,8 @@ class BallForecast {
     const friction = 0.6;
     const fieldRest = FIELD_RESTITUTION;
     const netRest = NET_RESTITUTION;
-    const goalHalf = GOAL_HALF;
+    const goalHalf = goalHalfFor(state.field.w);
+    const goalDepth = goalDepthFor(state.field.w);
     const ball = { ...state.ball };
     const step = 1 / 60;
     const frames = 96;
@@ -711,7 +727,7 @@ class BallForecast {
         ball.vy = -Math.abs(ball.vy) * fieldRest;
       }
       if (Math.abs(ball.y) < goalHalf - BALL_RADIUS) {
-        const back = mouth + GOAL_DEPTH - BALL_RADIUS;
+        const back = mouth + goalDepth - BALL_RADIUS;
         if (ball.x > back) {
           ball.x = back;
           ball.vx = -Math.abs(ball.vx) * netRest;
@@ -985,7 +1001,7 @@ function timeToOwnGoal(view: BotView, team: GameTeam) {
 
 /** Canto do gol adversário mais longe do goleiro/defensores. */
 function shotAim(player: GameActor, view: BotView, dir: number, theirGoalX: number) {
-  const goalHalf = GOAL_HALF;
+  const goalHalf = goalHalfFor(view.state.field.w);
   let top = 0;
   let bottom = 0;
   for (const foe of view.state.players) {
@@ -1052,7 +1068,7 @@ function updateHaxballPlan(player: GameActor, view: BotView) {
   const hh = view.hh;
   const ownGoalX = -dir * hw;
   const theirGoalX = dir * hw;
-  const goalHalf = GOAL_HALF;
+  const goalHalf = goalHalfFor(state.field.w);
   const ball = state.ball;
   const ballSpeed = Math.hypot(ball.vx, ball.vy);
   const incoming = ball.vx * dir < -80;
@@ -1244,7 +1260,7 @@ export function stepGame(
 
   const hw = state.field.w / 2;
   const mouth = goalMouth(hw);
-  const goalHalf = GOAL_HALF;
+  const goalHalf = goalHalfFor(state.field.w);
   const goalThreshold = mouth + BALL_RADIUS;
   const goalOpen = Math.abs(state.ball.y) < goalHalf - BALL_RADIUS;
 
@@ -1413,7 +1429,7 @@ function simulateStep(
   const { bounds, nets } = wallsFor(hw, hh);
   const fieldRest = FIELD_RESTITUTION;
   const netRest = NET_RESTITUTION;
-  const goalHalf = GOAL_HALF;
+  const goalHalf = goalHalfFor(state.field.w);
   const reach = kickReach();
   const goalThreshold = mouth + BALL_RADIUS;
   const ball = state.ball;

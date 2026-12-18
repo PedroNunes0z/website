@@ -29,6 +29,7 @@ import {
   createOnlineGame,
   DEFAULT_FIELD_THEME,
   followCameraZoom,
+  goalHalfFor,
   goalMouth,
   normalizeFieldTheme,
   pickTeamFlags,
@@ -706,7 +707,7 @@ function GameCanvas({
         if (curSpeed > 180 && now - postSfxAtRef.current > 400) {
           const hw = sim.field.w / 2;
           const mouth = goalMouth(hw);
-          const postHalf = 85;
+          const postHalf = goalHalfFor(sim.field.w);
           for (const px of [-mouth, mouth]) {
             for (const py of [-postHalf, postHalf]) {
               const pdx = ball.x - px;
