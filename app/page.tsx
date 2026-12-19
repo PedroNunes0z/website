@@ -206,12 +206,12 @@ export default async function Home() {
                 Minha stack principal de desenvolvimento nesses projetos são Typecrypt, Node.js e PostgreSQL.
               </p>
               <p>
-                Na Descontey!, atuo como líder de projeto e desenvolvedor Full Stack. Também contribuo
+                Também contribuo
                 com o Open Winlin, um editor de texto open source para Windows e Linux feito com Tauri,
                 Rust e Svelte.
               </p>
               <a className="text-link" href="mailto:contato.pedronunes.dev@gmail.com">
-                Falar comigo <ArrowUpRight aria-hidden="true" />
+                Fale comigo <ArrowUpRight aria-hidden="true" />
               </a>
             </div>
           </div>
