@@ -93,7 +93,7 @@ export default async function Home() {
                 e pesquisador PIBITI
               </h1>
               <p className="hero-intro">
-                Sou Pedro Nunes, bolsista PIBITI/PIBIC no IF Sudeste MG e estudante de Sistemas
+                bolsista PIBITI/PIBIC no IF Sudeste MG e estudante de Sistemas
                 para Internet. Lidero o desenvolvimento da Descontey!, plataforma de cupons com
                 foco em performance e banco de dados.
               </p>
@@ -171,11 +171,10 @@ export default async function Home() {
             ) : null}
             <div className="impact-grid">
               <div className="impact-story">
-                <p className="impact-label split-row"><span>Descontey!</span><span>2025 a 2026</span></p>
-                <h3 id="impact-title">Plataforma de cupons e promoções preparada para 30 mil usuários simultâneos.</h3>
+                <p className="impact-label split-row"><span>Descontey!</span><span>02/2025 até 11/2026</span></p>
+                <h3 id="impact-title">Plataforma de cupons e promoções do zero.</h3>
                 <p>
-                  Sou líder de projeto e desenvolvedor Full Stack na Descontey!. Migrei o front-end
-                  para Astro, adicionei índices no banco e cache com Upstash Redis e construí o painel
+                  Atuei como líder de projeto e desenvolvedor Full Stack na Descontey!. Migrei o front-end para Astro, adicionei índices no banco e cache com Upstash Redis e construí o painel
                   administrativo usado para gerenciar milhares de publicações.
                 </p>
                 <div className="impact-pillars">
@@ -184,11 +183,9 @@ export default async function Home() {
                   <span><ShieldCheck aria-hidden="true" /> SEO e acessibilidade</span>
                 </div>
               </div>
-              <div className="metric-grid">
-                <div><strong>30 mil</strong><span>usuários simultâneos considerados na arquitetura</span></div>
+              <div className="metric-grid"> 
                 <div><strong>500 ms</strong><span>de resposta nas consultas, contra 1,2 s antes dos índices e do cache</span></div>
                 <div><strong>100</strong><span>em SEO no Lighthouse, com 96 em acessibilidade</span></div>
-                <div><strong>2027</strong><span>previsão de conclusão em Sistemas para Internet</span></div>
               </div>
             </div>
           </div>
@@ -203,12 +200,10 @@ export default async function Home() {
             </div>
             <div className="about-copy">
               <p className="about-lead" id="about-title">
-                Sou desenvolvedor Full Stack e bolsista PIBITI/PIBIC no IF Sudeste MG, onde curso Sistemas para Internet.
+                atuei como desenvolvedor Full Stack e bolsista PIBITI/PIBIC no IF Sudeste MG, onde faço graduação.
               </p>
               <p>
-                Minha stack principal é React, Node.js, Java com Spring e PostgreSQL. No IF Sudeste MG
-                desenvolvo uma PWA de acompanhamento nutricional, com senha em hash, login com Google
-                OAuth, interface responsiva e algoritmos que identificam padrões de consumo.
+                Minha stack principal de desenvolvimento nesses projetos são Typecrypt, Node.js e PostgreSQL.
               </p>
               <p>
                 Na Descontey!, atuo como líder de projeto e desenvolvedor Full Stack. Também contribuo
