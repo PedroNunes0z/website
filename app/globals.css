@@ -1444,6 +1444,7 @@ img {
 .metric-grid>div {
   position: relative;
   padding: 24px;
+  max-height: fit-content;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
