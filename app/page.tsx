@@ -90,7 +90,7 @@ export default async function Home() {
               <h1 id="hero-title">
                 Desenvolvedor
                 <strong>Full Stack</strong>
-                e pesquisador PIBITI
+                e pesquisador
               </h1>
               <p className="hero-intro">
                 bolsista PIBITI/PIBIC no IF Sudeste MG e estudante de Sistemas
@@ -172,7 +172,7 @@ export default async function Home() {
             <div className="impact-grid">
               <div className="impact-story">
                 <p className="impact-label split-row"><span>Descontey!</span><span>02/2025 até 11/2026</span></p>
-                <h3 id="impact-title">Plataforma de cupons e promoções do zero.</h3>
+                <h3 id="impact-title">Plataforma de cupons e promoções construída do zero.</h3>
                 <p>
                   Atuei como líder de projeto e desenvolvedor Full Stack na Descontey!. Migrei o front-end para Astro, adicionei índices no banco e cache com Upstash Redis e construí o painel
                   administrativo usado para gerenciar milhares de publicações.
