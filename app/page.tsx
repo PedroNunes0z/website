@@ -200,7 +200,7 @@ export default async function Home() {
             </div>
             <div className="about-copy">
               <p className="about-lead" id="about-title">
-                atuei como desenvolvedor Full Stack e bolsista PIBITI/PIBIC no IF Sudeste MG, onde faço graduação.
+                Atuei como desenvolvedor Full Stack e bolsista PIBITI/PIBIC no IF Sudeste MG, onde faço graduação.
               </p>
               <p>
                 Minha stack principal de desenvolvimento nesses projetos são Typecrypt, Node.js e PostgreSQL.

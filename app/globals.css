@@ -1446,7 +1446,7 @@ img {
   padding: 24px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   border-right: 1px solid var(--paper-line);
   border-bottom: 1px solid var(--paper-line);
 }
@@ -1494,7 +1494,7 @@ img {
 .about-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: clamp(40px, 5vw, 64px);
+  gap: 15px;
   align-items: center;
 }
 
