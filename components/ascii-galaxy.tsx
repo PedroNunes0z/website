@@ -258,7 +258,7 @@ export function AsciiGalaxy({
       // Parallax vertical suave + leve expansão conforme o usuário rola a página
       const cx = width * 0.5 + pointer.x * 10;
       const cy = height * 0.5 + pointer.y * 8 - s * 26;
-      const scale = Math.min(width, height) * 0.44 * (1 + s * 0.14);
+      const scale = Math.min(width, height) * 0.52 * (1 + s * 0.14);
 
       // Inclinação 3D e giro reagem tanto ao ponteiro quanto ao scroll
       const tilt = 0.58 + pointer.y * 0.05 + s * 0.42;

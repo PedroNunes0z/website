@@ -2,9 +2,6 @@ import { ArrowUpRight, Clock3 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { Article } from "@/lib/types";
-import { AsciiField } from "@/components/ascii-field";
-
-const FALLBACK_SHAPES = ["eclipse", "rise", "horizon"] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -14,6 +11,8 @@ const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
 });
 
 export function ArticleCard({ article, index }: { article: Article; index: number }) {
+  const fallbackTopic = article.tags.slice(0, 2).join(" · ") || "Artigo";
+
   return (
     <article className="article-card">
       <Link href={`/artigos/${article.slug}`} className="article-card-link" aria-label={`Ler ${article.title}`}>
@@ -22,8 +21,8 @@ export function ArticleCard({ article, index }: { article: Article; index: numbe
             <Image src={article.coverImage} alt="" fill sizes="(max-width: 780px) 100vw, 33vw" />
           ) : (
             <div className="article-visual-fallback" aria-hidden="true">
-              <AsciiField shape={FALLBACK_SHAPES[index % FALLBACK_SHAPES.length]} muted />
-              <span>{String(index + 1).padStart(2, "0")}</span>
+              <span className="article-fallback-index">{String(index + 1).padStart(2, "0")}</span>
+              <span className="article-fallback-topic">{fallbackTopic}</span>
             </div>
           )}
           <ArrowUpRight className="article-arrow" aria-hidden="true" />
@@ -34,7 +33,7 @@ export function ArticleCard({ article, index }: { article: Article; index: numbe
         </div>
         <h3>{article.title}</h3>
         <p>{article.excerpt}</p>
-        <div className="tag-row" aria-label="Tecnologias relacionadas">
+        <div className="tag-row article-tags" aria-label="Tecnologias relacionadas">
           {article.tags.map((tag) => <span key={tag}>{tag}</span>)}
         </div>
       </Link>

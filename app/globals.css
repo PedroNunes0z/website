@@ -642,7 +642,7 @@ img {
   min-height: 100svh;
   padding-block: 96px 64px;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: center;
   overflow: hidden;
   /* O fundo sai do grafite quente e chega ao frio: a rampa é a mesma, só
@@ -662,13 +662,14 @@ img {
   position: relative;
   z-index: 3;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 48px;
+  gap: 40px;
+  /* ocupa a altura útil do hero para texto e galáxia ficarem centrados de verdade */
+  min-height: calc(100svh - 160px);
 }
 
 .hero-copy {
-  padding-bottom: 32px;
   flex: 1 1 460px;
   max-width: 620px;
   min-width: 0;
@@ -676,11 +677,12 @@ img {
 
 .hero-ascii-panel {
   position: relative;
-  flex: 0 1 520px;
-  width: 520px;
+  flex: 0 1 clamp(440px, 45vw, 620px);
+  width: clamp(440px, 45vw, 620px);
   max-width: 100%;
   min-width: 0;
-  height: min(600px, 72svh);
+  /* nunca passa da altura útil do hero: não empurra o conteúdo para fora da tela */
+  height: min(740px, calc(100svh - 164px));
 }
 
 .hero-galaxy {
@@ -7346,6 +7348,7 @@ img {
     flex-direction: column;
     align-items: stretch;
     gap: 0;
+    min-height: 0;
   }
 
   .hero-ascii-panel {
@@ -7356,7 +7359,7 @@ img {
     margin-inline: calc(50% - 50vw);
     margin-top: -22px;
     margin-bottom: -24px;
-    height: clamp(230px, 56vw, 300px);
+    height: clamp(270px, 68vw, 330px);
   }
 
   .hero h1 {
@@ -7364,7 +7367,7 @@ img {
   }
 
   .hero-bg {
-    opacity: 0.75;
+    opacity: 0.85;
   }
 
   .hero-index {
@@ -7468,7 +7471,7 @@ img {
   }
 
   .hero-ascii-panel {
-    height: clamp(220px, 64vw, 270px);
+    height: clamp(250px, 74vw, 310px);
     margin-top: -18px;
     margin-bottom: -20px;
   }

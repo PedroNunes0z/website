@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowUp } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -32,18 +33,14 @@ export function AsciiBackToTop() {
   return (
     <button
       type="button"
-      className={visible ? "ascii-top-btn is-visible" : "ascii-top-btn"}
+      className={visible ? "back-to-top is-visible" : "back-to-top"}
       onClick={scrollToTop}
       aria-label="Voltar ao topo"
       title="Voltar ao topo"
       tabIndex={visible ? 0 : -1}
       aria-hidden={!visible}
     >
-      <pre className="ascii-top-art" aria-hidden="true">
-        <span className="ascii-top-tip">/^&#92;</span>
-        {"\n"}
-        <span className="ascii-top-stem"> | </span>
-      </pre>
+      <ArrowUp size={18} strokeWidth={1.5} aria-hidden="true" />
     </button>
   );
 }

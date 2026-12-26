@@ -122,9 +122,9 @@ vec3 pinch(vec2 p, float time, out float order) {
 
 vec3 rise(vec2 p, float time, out float order) {
   float wide = max(uAspect, 0.9);
-  // ajuste local: brasa embaixo e contida, com o preto ocupando mais área que o laranja
-  vec2 center = vec2(0.1 + 0.03 * sin(time * 0.45) * wide, -0.7);
-  vec2 radius = vec2(1.15 * wide, 0.9 * (1.0 + 0.04 * sin(time * 0.8)));
+  // bruma ampla: sobe do rodapé e toma quase toda a tela, deixando o preto só no topo
+  vec2 center = vec2(0.12 + 0.04 * sin(time * 0.45) * wide, -0.88);
+  vec2 radius = vec2(1.4 * wide, 1.7 * (1.0 + 0.04 * sin(time * 0.8)));
   float d = length((p - center) / radius);
   float soft = mix(0.6, 1.15, uSoftness);
   float t = clamp(pow(clamp(1.0 - d, 0.0, 1.0), soft) * 1.35, 0.0, 1.0);
