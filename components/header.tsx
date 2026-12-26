@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, LogIn, LogOut, Menu, X } from "lucide-react";
+import { ArrowUpRight, LogIn, LogOut, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -125,7 +125,11 @@ export function Header() {
             aria-label={open ? "Fechar menu" : "Abrir menu"}
             onClick={() => setOpen((value) => !value)}
           >
-            {open ? <X size={20} strokeWidth={1.5} aria-hidden="true" /> : <Menu size={20} strokeWidth={1.5} aria-hidden="true" />}
+            <span className="menu-bars" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
           </button>
 
           <nav id="primary-navigation" className="nav" aria-label="Principal">
@@ -193,7 +197,7 @@ export function Header() {
             </div>
 
             <nav className="mobile-drawer-links" aria-label="Navegação mobile">
-              {links.map((link) => {
+              {links.map((link, index) => {
                 const active = isActive(link.match);
                 return (
                   <Link
@@ -203,6 +207,7 @@ export function Header() {
                     aria-current={active ? "page" : undefined}
                     onClick={() => setOpen(false)}
                   >
+                    <span className="mobile-drawer-index">0{index + 1}</span>
                     <span className="mobile-drawer-label">{link.label}</span>
                   </Link>
                 );

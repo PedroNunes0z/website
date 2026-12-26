@@ -17,7 +17,8 @@ import { ArticleCard } from "@/components/article-card";
 import { Footer } from "@/components/footer";
 import { Header } from "@/components/header";
 import { SectionHeading } from "@/components/section-heading";
-import { HeroProjectPreview } from "@/components/hero-project-preview";
+import { AsciiField } from "@/components/ascii-field";
+import { AsciiGalaxy } from "@/components/ascii-galaxy";
 import { getArticles } from "@/lib/articles";
 import { getFeaturedProject } from "@/lib/projects";
 
@@ -77,19 +78,22 @@ export default async function Home() {
   const featuredProject = await getFeaturedProject();
 
   return (
-    <div className="home-page">
+    <>
       <Header />
       <main>
         <section className="hero" aria-labelledby="hero-title">
+          <div className="hero-bg" aria-hidden="true">
+            <AsciiField shape="rise" cellSize={13} scale={1.6} density={0.95} glyphOpacity={0.58} scrambleRadius={0.22} clickEffect="wave" speed={0.7} flow={0.55} />
+          </div>
           <div className="shell hero-inner">
             <div className="hero-copy">
               <h1 id="hero-title">
-                Desenvolvedor Full Stack
-                <br />
+                Desenvolvedor
+                <strong>Full Stack</strong>
                 e pesquisador
               </h1>
               <p className="hero-intro">
-                Bolsista PIBITI/PIBIC no IF Sudeste MG e estudante de Sistemas
+                bolsista PIBITI/PIBIC no IF Sudeste MG e estudante de Sistemas
                 para Internet. Lidero o desenvolvimento da Descontey!, plataforma de cupons com
                 foco em performance e banco de dados.
               </p>
@@ -102,7 +106,9 @@ export default async function Home() {
                 </a>
               </div>
             </div>
-            <HeroProjectPreview project={featuredProject} />
+            <div className="hero-ascii-panel" aria-hidden="true">
+              <AsciiGalaxy className="hero-galaxy" scrollInteractive />
+            </div>
           </div>
           <div className="hero-index" aria-hidden="true">
             <span>01</span>
@@ -289,6 +295,6 @@ export default async function Home() {
         </section>
       </main>
       <Footer />
-    </div>
+    </>
   );
 }

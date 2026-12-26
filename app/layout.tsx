@@ -6,7 +6,6 @@ import { NeonAuthProvider } from "@/components/neon-auth-provider";
 import { RouteTransitionLoader } from "@/components/route-transition-loader";
 import "highlight.js/styles/github-dark.css";
 import "./globals.css";
-import "./home.css";
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
